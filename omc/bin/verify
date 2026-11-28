@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The milestone gate: the full tests, end-to-end tests when there are some.
+# The project has nothing for it yet: replace this with its
+# test commands once it has some.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+exit 0

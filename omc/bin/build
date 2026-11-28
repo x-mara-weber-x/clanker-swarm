@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The build without tests.
+# The project has nothing for it yet: replace this with its
+# build commands once it has some.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+exit 0
