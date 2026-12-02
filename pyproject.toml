@@ -1,0 +1,27 @@
+[project]
+name = "clankerswarm"
+version = "0.1.0"
+description = "A swarm of coding agents in herdr, coordinated through topics, a work-item queue and git worktrees"
+requires-python = ">=3.11"
+dependencies = ["pyyaml"]
+
+[project.scripts]
+clankerswarm = "clankerswarm.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["e2e: end-to-end test with real herdr and Claude (run by verify only)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

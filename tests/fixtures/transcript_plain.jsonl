@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":"Build the storage layer."},"uuid":"u1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Should I use Postgres? I checked: SQLite fits."}]},"uuid":"a1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The storage layer is done and committed."}]},"uuid":"a2"}
