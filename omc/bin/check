@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The fast gate: lint and unit tests.
-# The project has nothing for it yet: replace this with its
-# lint and unit-test commands once it has some.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-exit 0
+export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
+uv run ruff check src tests && uv run pytest -m "not e2e" -q

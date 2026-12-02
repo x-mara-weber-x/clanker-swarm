@@ -1,0 +1,7 @@
+# clankerswarm: this repository's swarm. `clankerswarm run` applies changes to it live.
+base: main                 # the branch task worktrees are cut from
+title_model: sonnet        # the five-word titles
+roles:
+  architect: { count: 1 }
+  coder: { count: 2 }
+  code-reviewer: { count: 1 }
