@@ -39,20 +39,18 @@ class Task:
     branch: str | None
     topic: str
     created_by: str | None
+    status: str
 
 
 def _task(row: sqlite3.Row) -> Task:
     return Task(
         row["id"], row["slug"], row["description"], row["title"], row["worktree"],
-        row["branch"], row["topic"], row["created_by"],
+        row["branch"], row["topic"], row["created_by"], row["status"],
     )
 
 
 def _log(root: Path, member_id: str, line: str) -> None:
-    log_dir = paths.state_dir(root) / "log"
-    log_dir.mkdir(exist_ok=True)
-    with open(log_dir / f"{member_id}.log", "a") as handle:
-        handle.write(f"{db.now_iso()} {line}\n")
+    db.append_log(root, f"{member_id}.log", line)
 
 
 def _announce(conn: sqlite3.Connection, topic: str, sender: str, text: str) -> None:
@@ -109,9 +107,9 @@ def add_item(
     with db.write_tx(conn):
         task = _live_task(conn, task_id)
         cursor = conn.execute(
-            "INSERT INTO items(task, role, text, status, created_by) "
-            "VALUES (?, ?, ?, 'queued', ?)",
-            (task_id, role, text, creator),
+            "INSERT INTO items(task, role, text, status, created_by, created_at) "
+            "VALUES (?, ?, ?, 'queued', ?, ?)",
+            (task_id, role, text, creator, db.now_iso()),
         )
         item_id = int(cursor.lastrowid)
         _announce(
@@ -160,6 +158,12 @@ def claim_next(
             "UPDATE items SET status = 'claimed', claimed_by = ?, claimed_at = ?, "
             "sub_worktree = ?, branch = ? WHERE id = ?",
             (member.id, claimed_at, str(sub), branch, item_id),
+        )
+        # The task's first claim starts it; a later claim leaves `started_at` as it is.
+        conn.execute(
+            "UPDATE tasks SET status = 'in_progress', started_at = ? "
+            "WHERE id = ? AND status = 'open'",
+            (claimed_at, row["task"]),
         )
         gitops.add_worktree(root, sub, branch, row["task_branch"])
     _log(root, member.id, f"claimed item {item_id} in {sub}")
@@ -262,6 +266,33 @@ def remove_task(conn: sqlite3.Connection, root: Path, task_id: int) -> None:
         conn.execute("DELETE FROM items WHERE task = ? AND status = 'queued'", (task_id,))
         # The row stays (worktree NULL marks it removed) so its id and topic are never reused.
         conn.execute("UPDATE tasks SET worktree = NULL WHERE id = ?", (task_id,))
+
+
+def task_done(conn: sqlite3.Connection, root: Path, member: Member, task_id: int) -> None:
+    """Mark the task done; refused while any of its items is queued or claimed.
+
+    A task already done stays as it is (its `done_at` unchanged).
+    """
+    root = Path(root).resolve()
+    with db.write_tx(conn):
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if task is None:
+            raise WorkError(f"unknown task {task_id}")
+        if task["status"] == "done":
+            return
+        open_items = conn.execute(
+            "SELECT id, status FROM items WHERE task = ? AND status IN ('queued', 'claimed') "
+            "ORDER BY id",
+            (task_id,),
+        ).fetchall()
+        if open_items:
+            names = ", ".join(f"{row['id']} ({row['status']})" for row in open_items)
+            raise Refused(f"task {task_id} has open items: {names}")
+        conn.execute(
+            "UPDATE tasks SET status = 'done', done_at = ? WHERE id = ?",
+            (db.now_iso(), task_id),
+        )
+    _log(root, member.id, f"task {task_id} done")
 
 
 def list_tasks(conn: sqlite3.Connection) -> list[dict]:

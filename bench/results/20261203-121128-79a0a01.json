@@ -1,0 +1,80 @@
+{
+  "kind": "baseline",
+  "clankerswarm_commit": "79a0a01699ff41844002a068dceb1efc0e2ba211",
+  "roles_hash": "e48651a6b8d15b7b9bcf85b0778c2153e9e9e11fbc59ed53e8b9c674c96166e7",
+  "models": {
+    "claude": "default"
+  },
+  "claude_code_version": "2.1.335 (Claude Code)",
+  "dataset": "LiberCoders/FeatureBench@v1.1",
+  "image": "libercoders/featurebench-specs_seaborn-instance_52738fbb",
+  "caps": {
+    "max_cost": 15.0,
+    "max_minutes": 45.0
+  },
+  "tasks": [
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_algorithms.1f0181c2.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 16,
+        "output": 3146,
+        "cache_read": 210746,
+        "cache_creation": 17601
+      },
+      "cost_usd": 0.24594120000000003,
+      "wall_seconds": 106,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_regression.ce8c62e2.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 60,
+        "output": 25939,
+        "cache_read": 1527056,
+        "cache_creation": 62400
+      },
+      "cost_usd": 1.3236312,
+      "wall_seconds": 273,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_statistics.0f2ae277.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 30,
+        "output": 6587,
+        "cache_read": 448770,
+        "cache_creation": 25830
+      },
+      "cost_usd": 0.42825399999999997,
+      "wall_seconds": 122,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    }
+  ],
+  "totals": {
+    "resolved": 3,
+    "f2p_pass_rate": 1.0,
+    "cost_usd": 1.9978,
+    "wall_seconds": 501
+  }
+}

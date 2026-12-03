@@ -3,3 +3,4 @@ uv.lock
 
 # Recorded data
 tests/fixtures/
+bench/results/

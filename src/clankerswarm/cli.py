@@ -15,15 +15,19 @@ from clankerswarm import (
     db,
     gitops,
     hooks,
+    hosts,
     identity,
     liveness,
     messaging,
     paths,
     render,
     runner,
+    stats,
     titles,
     work,
 )
+from clankerswarm.bench import BenchError
+from clankerswarm.bench import cli as bench_cli
 from clankerswarm.providers import ProviderError, get_provider
 
 EXIT_OK = 0
@@ -41,6 +45,7 @@ STATE_CHANGING = {
     "unsubscribe",
     "task add",
     "task remove",
+    "task done",
     "item add",
     "item done",
     "item release",
@@ -95,6 +100,8 @@ def _parser() -> argparse.ArgumentParser:
     task_list = task_sub.add_parser("list", help="every task")
     task_remove = task_sub.add_parser("remove", help="remove a task's worktree and branch")
     task_remove.add_argument("id", type=int)
+    task_done = task_sub.add_parser("done", help="mark a task done once no item is open")
+    task_done.add_argument("id", type=int)
 
     item = sub.add_parser("item", help="add, finish, release or list work items")
     item_sub = item.add_subparsers(dest="item_command", required=True)
@@ -110,17 +117,31 @@ def _parser() -> argparse.ArgumentParser:
     item_release.add_argument("why")
     item_list = item_sub.add_parser("list", help="every work item")
     item_list.add_argument("--task", type=int)
-    sub.add_parser("run", help="the swarm's lifetime: reconcile herdr, then run the orchestrator")
+    run_cmd = sub.add_parser(
+        "run", help="the swarm's lifetime: reconcile the host, then run the orchestrator"
+    )
+    run_cmd.add_argument(
+        "--host",
+        choices=hosts.HOST_CHOICES,
+        help="where the agents run (default: herdr inside a herdr pane, else process)",
+    )
     add_agent = sub.add_parser("add-agent", help="raise a role's count in clankerswarm.yaml")
     add_agent.add_argument("--role", required=True)
     add_agent.add_argument("--json", action="store_true", help="print a JSON object")
+    stats_cmd = sub.add_parser("stats", help="tokens, cost and time by task, item, role, member")
+    stats_cmd.add_argument("--task", type=int, help="only this task")
+    stats_cmd.add_argument("--json", action="store_true", help="print a JSON object")
+
+    bench_cli.add_parser(sub)
 
     hook = sub.add_parser("hook", help="the provider hooks (run by the agent CLI, not by hand)")
     hook_sub = hook.add_subparsers(dest="hook_command", required=True)
     hook_sub.add_parser("stop", help="the Stop hook: the checkpoint between turns")
     hook_sub.add_parser("ask", help="deny AskUserQuestion: there is no user")
 
-    for cmd in (task_add, task_list, task_remove, item_add, item_done, item_release, item_list):
+    for cmd in (
+        task_add, task_list, task_remove, task_done, item_add, item_done, item_release, item_list
+    ):
         cmd.add_argument("--json", action="store_true", help="print a JSON object")
     return parser
 
@@ -248,6 +269,13 @@ def _task(args, conn, env, cwd, root, member) -> int:
         else:
             print(f"Task {args.id} removed.")
         return EXIT_OK
+    if args.task_command == "done":
+        work.task_done(conn, root, member, args.id)
+        if args.json:
+            print(json.dumps({"task": args.id, "status": "done"}))
+        else:
+            print(f"Task {args.id} done.")
+        return EXIT_OK
     tasks = work.list_tasks(conn)
     if args.json:
         print(json.dumps({"tasks": tasks}))
@@ -367,15 +395,30 @@ def _add_agent(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     """`clankerswarm run`: returns when the orchestrator exits; the swarm is then shut down."""
-    from clankerswarm.herdr import Herdr
-
     env = dict(os.environ)
     if _is_agent(env):
         print("clankerswarm: refused: an agent never runs the swarm", file=sys.stderr)
         return EXIT_REFUSED
     paths.ensure_checkout_cache(Path.cwd())
     root = paths.workspace_root(Path.cwd())
-    return runner.run(root, env, herdr=Herdr())
+    host = hosts.choose_host(env, args.host, root=root)
+    if isinstance(host, str):
+        print(f"clankerswarm: refused: {host}", file=sys.stderr)
+        return EXIT_REFUSED
+    return runner.run(root, env, host=host)
+
+
+def _stats(args: argparse.Namespace) -> int:
+    """Read-only: the `usage` totals, as a table or (`--json`) the harness's input."""
+    paths.ensure_checkout_cache(Path.cwd())
+    root = paths.workspace_root(Path.cwd())
+    conn = db.connect(root)
+    try:
+        data = stats.collect(conn, task=args.task)
+    finally:
+        conn.close()
+    print(json.dumps(data) if args.json else stats.render(data))
+    return EXIT_OK
 
 
 def _hook(args: argparse.Namespace) -> int:
@@ -401,6 +444,17 @@ def _hook(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _bench(args: argparse.Namespace) -> int:
+    """`bench run` / `bench compare`; a refusal is one line, before any container."""
+    try:
+        if args.bench_command == "run":
+            return bench_cli.run(args)
+        return bench_cli.compare(args)
+    except BenchError as exc:
+        print(f"clankerswarm: refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
@@ -415,6 +469,10 @@ def main(argv: list[str] | None = None) -> int:
             return _add_agent(args)
         if args.command == "run":
             return _run(args)
+        if args.command == "stats":
+            return _stats(args)
+        if args.command == "bench":
+            return _bench(args)
         if args.command in _HANDLERS:
             return _run_member_command(args)
     except messaging.Refused as exc:

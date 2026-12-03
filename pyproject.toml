@@ -5,6 +5,10 @@ description = "A swarm of coding agents in herdr, coordinated through topics, a 
 requires-python = ">=3.11"
 dependencies = ["pyyaml"]
 
+[project.optional-dependencies]
+# FeatureBench requires Python >= 3.12; only the bench driver on the host needs it.
+bench = ["featurebench; python_version >= '3.12'", "datasets; python_version >= '3.12'"]
+
 [project.scripts]
 clankerswarm = "clankerswarm.cli:main"
 
