@@ -1,5 +1,6 @@
-"""End-to-end: real herdr and real Claude (Sonnet), one coder, a task and an item, shutdown and
-resume. Run by `verify` only (marker `e2e`); skipped outside a herdr pane."""
+"""End-to-end: real Claude (Sonnet), one coder, a task and an item, shutdown and resume; under
+herdr (skipped outside a herdr pane) and under the process host (skipped without `claude` on
+PATH). Run by `verify` only (marker `e2e`)."""
 
 from __future__ import annotations
 
@@ -119,16 +120,21 @@ def _make_repo(root: Path, clankerswarm_argv: list[str]) -> None:
     _git(root, "commit", "-q", "-m", "init")
 
 
-def _run(root: Path, orchestrator: str) -> subprocess.CompletedProcess:
-    """`clankerswarm run` in `root`, its orchestrator replaced; never renames this test's tab."""
+def _run(
+    root: Path, orchestrator: str, *run_args: str, outside_herdr: bool = False
+) -> subprocess.CompletedProcess:
+    """`clankerswarm run` in `root`, its orchestrator replaced; never renames this test's tab.
+    `outside_herdr`: without herdr's variables, as from a plain terminal."""
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("CLANKERSWARM_") and k != "HERDR_TAB_ID"
+        if not k.startswith("CLANKERSWARM_")
+        and k != "HERDR_TAB_ID"
+        and not (outside_herdr and (k.startswith("HERDR_") or k == "TERM_PROGRAM"))
     }
     env["CLANKERSWARM_ORCHESTRATOR_CMD"] = orchestrator
     return subprocess.run(
-        [*_clankerswarm_argv(), "run"],
+        [*_clankerswarm_argv(), "run", *run_args],
         cwd=root,
         env=env,
         capture_output=True,
@@ -239,3 +245,55 @@ def test_e2e_swarm_roundtrip() -> None:
             shutil.rmtree(root, ignore_errors=True)
             for leftover in scratch.glob(f"{root.name}-*"):
                 leftover.unlink(missing_ok=True)
+
+
+def test_e2e_swarm_roundtrip_process_host() -> None:
+    """The same round trip with `--host process` outside herdr: `claude -p` subprocesses, stopped
+    when `run` exits, resumed (`--resume`) by the next `run`."""
+    if shutil.which("claude") is None:
+        pytest.skip("needs `claude` on PATH")
+    scratch = PROJECT / ".cache" / "e2e"
+    scratch.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="swarm-proc-", dir=scratch)).resolve()
+    try:
+        clankerswarm_argv = _clankerswarm_argv()
+        _make_repo(root, clankerswarm_argv)
+        result = root / ".cache" / "e2e-result.json"
+        script = scratch / f"{root.name}-orchestrator.py"
+        script.write_text(
+            ORCHESTRATOR_SCRIPT.format(clankerswarm_argv=clankerswarm_argv, result=str(result))
+        )
+
+        orchestrator = shlex.join([sys.executable, str(script)])
+        first = _run(root, orchestrator, "--host", "process", outside_herdr=True)
+        assert first.returncode == 0, first.stderr
+        outcome = json.loads(result.read_text())
+        assert outcome["ok"], outcome.get("error")
+
+        assert liveness.is_live(root) is False
+        with closing(_state(root)) as conn:
+            agent = conn.execute("SELECT * FROM members WHERE id = 'coder-1'").fetchone()
+        assert agent is not None
+        assert agent["herdr_tab"] == agent["herdr_pane"] == "proc:coder-1"
+        log = root / ".cache" / "clankerswarm" / "log"
+        assert (log / "coder-1.jsonl").read_text().strip()
+        host_log = (log / "host.log").read_text()
+        assert "start coder-1" in host_log
+
+        second = _run(
+            root, shlex.join([sys.executable, "-c", "import time; time.sleep(5)"]),
+            "--host", "process", outside_herdr=True,
+        )
+        assert second.returncode == 0, second.stderr
+        starts = [
+            line for line in (log / "host.log").read_text().splitlines() if "start coder-1" in line
+        ]
+        assert len(starts) >= 2
+        with closing(_state(root)) as conn:
+            again = conn.execute("SELECT * FROM members WHERE id = 'coder-1'").fetchone()
+        assert again["session_id"] == agent["session_id"]
+        assert liveness.is_live(root) is False
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        for leftover in scratch.glob(f"{root.name}-*"):
+            leftover.unlink(missing_ok=True)

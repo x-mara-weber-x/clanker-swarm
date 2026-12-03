@@ -11,7 +11,7 @@ from pathlib import Path
 from clankerswarm.paths import state_dir
 
 DB_FILE = "swarm.sqlite"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 BUILTIN_TOPICS = {
     "topics": "new-topic announcements",
     "global": "every member",
@@ -78,7 +78,10 @@ CREATE TABLE IF NOT EXISTS tasks(
     branch TEXT,
     topic TEXT,
     created_by TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done')),
+    started_at TEXT,
+    done_at TEXT
 );
 CREATE TABLE IF NOT EXISTS items(
     id INTEGER PRIMARY KEY,
@@ -93,15 +96,61 @@ CREATE TABLE IF NOT EXISTS items(
     branch TEXT,
     title TEXT,
     summary TEXT,
-    done_at TEXT
+    done_at TEXT,
+    created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS items_queue ON items(role, status, id);
+CREATE TABLE IF NOT EXISTS usage(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('api_request', 'tool_result')),
+    member TEXT,
+    role TEXT,
+    task INTEGER,
+    item INTEGER,
+    model TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_creation_tokens INTEGER,
+    cost_usd REAL,
+    duration_ms REAL,
+    ttft_ms REAL,
+    tool_name TEXT,
+    success INTEGER,
+    session_id TEXT
+);
+CREATE INDEX IF NOT EXISTS usage_task ON usage(task);
+CREATE INDEX IF NOT EXISTS usage_member ON usage(member);
+CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 """
+
+# Columns added since schema_version 1: (table, column, definition). A database created
+# before them gains each missing one in place on `connect`; a new database gets them from
+# `SCHEMA` itself.
+ADDED_COLUMNS = (
+    (
+        "tasks",
+        "status",
+        "TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done'))",
+    ),
+    ("tasks", "started_at", "TEXT"),
+    ("tasks", "done_at", "TEXT"),
+    ("items", "created_at", "TEXT"),
+)
 
 
 def now_iso() -> str:
     """The current UTC time, ISO 8601 with a `Z`."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def append_log(root: Path, name: str, line: str) -> None:
+    """Append `line`, timestamped, to `.cache/clankerswarm/log/<name>`."""
+    log_dir = state_dir(root) / "log"
+    log_dir.mkdir(exist_ok=True)
+    with open(log_dir / name, "a") as handle:
+        handle.write(f"{now_iso()} {line}\n")
 
 
 def db_path(root: Path) -> Path:
@@ -121,21 +170,45 @@ def write_tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("COMMIT")
 
 
-def connect(root: Path) -> sqlite3.Connection:
-    """Open the swarm's DB (WAL, 10 s busy timeout, Row factory), creating the schema."""
-    conn = sqlite3.connect(db_path(root), timeout=10.0, isolation_level=None)
+def migrate(conn: sqlite3.Connection) -> None:
+    """Bring the schema to `SCHEMA_VERSION`: create what is missing, add the missing columns.
+
+    Run inside the caller's transaction (`connect` runs it in its own).
+    """
+    for statement in SCHEMA.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+    for table, column, definition in ADDED_COLUMNS:
+        present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in present:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+        (SCHEMA_VERSION,),
+    )
+
+
+def open_db(root: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
+    """Open the swarm's DB (WAL, 10 s busy timeout, Row factory) without migrating it.
+
+    For a caller whose schema is already migrated (the OTLP receiver of `run`); every other
+    caller uses `connect`.
+    """
+    conn = sqlite3.connect(
+        db_path(root), timeout=10.0, isolation_level=None, check_same_thread=check_same_thread
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 10000")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def connect(root: Path) -> sqlite3.Connection:
+    """Open the swarm's DB (WAL, 10 s busy timeout, Row factory), migrating the schema."""
+    conn = open_db(root)
     with write_tx(conn):
-        for statement in SCHEMA.split(";"):
-            if statement.strip():
-                conn.execute(statement)
-        conn.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
-            (SCHEMA_VERSION,),
-        )
+        migrate(conn)
         created = now_iso()
         for name, summary in BUILTIN_TOPICS.items():
             conn.execute(

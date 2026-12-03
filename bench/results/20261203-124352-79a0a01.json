@@ -1,0 +1,112 @@
+{
+  "kind": "swarm",
+  "clankerswarm_commit": "79a0a01699ff41844002a068dceb1efc0e2ba211",
+  "roles_hash": "e48651a6b8d15b7b9bcf85b0778c2153e9e9e11fbc59ed53e8b9c674c96166e7",
+  "models": {
+    "architect": "default",
+    "coder": "default",
+    "code-reviewer": "default"
+  },
+  "claude_code_version": "2.1.335 (Claude Code)",
+  "dataset": "LiberCoders/FeatureBench@v1.1",
+  "image": "libercoders/featurebench-specs_seaborn-instance_52738fbb",
+  "caps": {
+    "max_cost": 15.0,
+    "max_minutes": 45.0
+  },
+  "tasks": [
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_algorithms.1f0181c2.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 75,
+        "output": 13794,
+        "cache_read": 1447614,
+        "cache_creation": 132096
+      },
+      "cost_usd": 1.6224707999999999,
+      "wall_seconds": 146,
+      "items": 3,
+      "items_done": 3,
+      "by_role": {
+        "architect": {
+          "cost_usd": 0.43993419999999994
+        },
+        "code-reviewer": {
+          "cost_usd": 0.4432687999999999
+        },
+        "coder": {
+          "cost_usd": 0.7392678
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_regression.ce8c62e2.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 155,
+        "output": 51482,
+        "cache_read": 6081665,
+        "cache_creation": 285747
+      },
+      "cost_usd": 4.532569,
+      "wall_seconds": 560,
+      "items": 3,
+      "items_done": 3,
+      "by_role": {
+        "architect": {
+          "cost_usd": 0.8570515999999998
+        },
+        "code-reviewer": {
+          "cost_usd": 0.8933258000000003
+        },
+        "coder": {
+          "cost_usd": 2.7821916000000004
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_statistics.0f2ae277.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 199,
+        "output": 42820,
+        "cache_read": 5609555,
+        "cache_creation": 283827
+      },
+      "cost_usd": 4.2497229999999995,
+      "wall_seconds": 700,
+      "items": 7,
+      "items_done": 7,
+      "by_role": {
+        "architect": {
+          "cost_usd": 0.9043430000000001
+        },
+        "code-reviewer": {
+          "cost_usd": 0.8948686000000001
+        },
+        "coder": {
+          "cost_usd": 2.4505114000000003
+        }
+      },
+      "error": null
+    }
+  ],
+  "totals": {
+    "resolved": 3,
+    "f2p_pass_rate": 1.0,
+    "cost_usd": 10.4048,
+    "wall_seconds": 1406
+  }
+}

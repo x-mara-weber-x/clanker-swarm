@@ -7,8 +7,10 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from clankerswarm.hosts import HostError
 
-class HerdrError(Exception):
+
+class HerdrError(HostError):
     """herdr failed, answered with an error, or printed something unreadable."""
 
 

@@ -1,0 +1,82 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "claude-code"}},
+          {"key": "clankerswarm.member", "value": {"stringValue": "coder-1"}},
+          {"key": "clankerswarm.role", "value": {"stringValue": "coder"}},
+          {"key": "user.email", "value": {"stringValue": "someone@example.invalid"}},
+          {"key": "user.account_uuid", "value": {"stringValue": "0f6c0e1e-account"}},
+          {"key": "organization.id", "value": {"stringValue": "4a1b-org"}}
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {"name": "com.anthropic.claude_code.events", "version": "2.1.335"},
+          "logRecords": [
+            {
+              "timeUnixNano": "1796292000123000000",
+              "body": {"stringValue": "claude_code.api_request"},
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "api_request"}},
+                {"key": "event.timestamp", "value": {"stringValue": "2026-12-03T10:00:00.123Z"}},
+                {"key": "session.id", "value": {"stringValue": "sess-1"}},
+                {"key": "user.email", "value": {"stringValue": "someone@example.invalid"}},
+                {"key": "user.id", "value": {"stringValue": "user-hash"}},
+                {"key": "model", "value": {"stringValue": "claude-opus-5-5"}},
+                {"key": "input_tokens", "value": {"intValue": "2"}},
+                {"key": "output_tokens", "value": {"intValue": "310"}},
+                {"key": "cache_read_tokens", "value": {"intValue": "15000"}},
+                {"key": "cache_creation_tokens", "value": {"intValue": "1200"}},
+                {"key": "cost_usd", "value": {"doubleValue": 0.0421}},
+                {"key": "duration_ms", "value": {"intValue": "4200"}},
+                {"key": "ttft_ms", "value": {"intValue": "900"}},
+                {"key": "query_source", "value": {"stringValue": "repl_main_thread"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1796292005000000000",
+              "body": {"stringValue": "claude_code.tool_result"},
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "tool_result"}},
+                {"key": "event.timestamp", "value": {"stringValue": "2026-12-03T10:00:05.000Z"}},
+                {"key": "session.id", "value": {"stringValue": "sess-1"}},
+                {"key": "tool_name", "value": {"stringValue": "Bash"}},
+                {"key": "duration_ms", "value": {"intValue": "1500"}},
+                {"key": "success", "value": {"stringValue": "true"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1796292006000000000",
+              "body": {"stringValue": "claude_code.user_prompt"},
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "user_prompt"}},
+                {"key": "event.timestamp", "value": {"stringValue": "2026-12-03T10:00:06.000Z"}},
+                {"key": "prompt_length", "value": {"intValue": "42"}}
+              ]
+            },
+            {
+              "timeUnixNano": "1796292010000000000",
+              "body": {"stringValue": "claude_code.api_request"},
+              "attributes": [
+                {"key": "event.name", "value": {"stringValue": "api_request"}},
+                {"key": "event.timestamp", "value": {"stringValue": "2026-12-03T10:00:10.500Z"}},
+                {"key": "session.id", "value": {"stringValue": "sess-1"}},
+                {"key": "model", "value": {"stringValue": "claude-opus-5-5"}},
+                {"key": "input_tokens", "value": {"intValue": "8"}},
+                {"key": "output_tokens", "value": {"intValue": "120"}},
+                {"key": "cache_read_tokens", "value": {"intValue": "16200"}},
+                {"key": "cache_creation_tokens", "value": {"intValue": "300"}},
+                {"key": "cost_usd", "value": {"doubleValue": 0.0187}},
+                {"key": "duration_ms", "value": {"intValue": "2100"}},
+                {"key": "ttft_ms", "value": {"intValue": "700"}},
+                {"key": "query_source", "value": {"stringValue": "repl_main_thread"}}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

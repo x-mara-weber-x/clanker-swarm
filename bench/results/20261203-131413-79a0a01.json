@@ -1,0 +1,137 @@
+{
+  "kind": "baseline",
+  "clankerswarm_commit": "79a0a01699ff41844002a068dceb1efc0e2ba211",
+  "roles_hash": "e48651a6b8d15b7b9bcf85b0778c2153e9e9e11fbc59ed53e8b9c674c96166e7",
+  "models": {
+    "claude": "default"
+  },
+  "claude_code_version": "2.1.335 (Claude Code)",
+  "dataset": "LiberCoders/FeatureBench@v1.1",
+  "image": "libercoders/featurebench-specs_seaborn-instance_52738fbb",
+  "caps": {
+    "max_cost": 15.0,
+    "max_minutes": 45.0
+  },
+  "tasks": [
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_relational.f23eb542.lv1",
+      "resolved": false,
+      "f2p_pass_rate": 0.1176,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 22,
+        "output": 4941,
+        "cache_read": 345680,
+        "cache_creation": 24453
+      },
+      "cost_usd": 0.36366799999999994,
+      "wall_seconds": 131,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_plot.b645d353.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 22,
+        "output": 9586,
+        "cache_read": 417487,
+        "cache_creation": 35618
+      },
+      "cost_usd": 0.5602493999999999,
+      "wall_seconds": 116,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_bar.123ed709.lv1",
+      "resolved": true,
+      "f2p_pass_rate": 1.0,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 2,
+        "output": 77,
+        "cache_read": 41055,
+        "cache_creation": 1136
+      },
+      "cost_usd": 0.45258220000000005,
+      "wall_seconds": 1,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_scales.d9dcdef6.lv1",
+      "resolved": false,
+      "f2p_pass_rate": 0.8447,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 48,
+        "output": 25301,
+        "cache_read": 1390515,
+        "cache_creation": 73642
+      },
+      "cost_usd": 1.3734510000000004,
+      "wall_seconds": 245,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_line.25304a8b.lv1",
+      "resolved": false,
+      "f2p_pass_rate": 0.4828,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 38,
+        "output": 9188,
+        "cache_read": 650926,
+        "cache_creation": 32432
+      },
+      "cost_usd": 0.5735532000000001,
+      "wall_seconds": 144,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    },
+    {
+      "id": "mwaskom__seaborn.7001ebe7.test_distributions.f700676d.lv1",
+      "resolved": false,
+      "f2p_pass_rate": 0.0039,
+      "p2p_pass": true,
+      "capped": null,
+      "tokens": {
+        "input": 38,
+        "output": 16497,
+        "cache_read": 829128,
+        "cache_creation": 49510
+      },
+      "cost_usd": 0.8919976,
+      "wall_seconds": 187,
+      "items": 0,
+      "items_done": 0,
+      "by_role": {},
+      "error": null
+    }
+  ],
+  "totals": {
+    "resolved": 2,
+    "f2p_pass_rate": 0.5748,
+    "cost_usd": 4.2155,
+    "wall_seconds": 824
+  }
+}

@@ -163,9 +163,26 @@ def test_run_creates_checkout_cache(sibling: Path, monkeypatch, capsys, as_membe
 
     monkeypatch.chdir(sibling)
     as_member()
-    monkeypatch.setattr(runner, "run", lambda root, env, herdr: 0)
+    monkeypatch.setattr(runner, "run", lambda root, env, host: 0)
     assert run(capsys, "run")[0] == 0
     assert (sibling / ".cache" / "clankerswarm").is_dir()
+
+
+def test_run_host_choice(sibling: Path, monkeypatch, capsys, as_member):
+    """Outside herdr `run` takes the process host; `--host herdr` there is refused."""
+    from clankerswarm import hosts, runner
+
+    monkeypatch.chdir(sibling)
+    as_member()
+    monkeypatch.delenv("TERM_PROGRAM", raising=False)
+    given = []
+    monkeypatch.setattr(runner, "run", lambda root, env, host: given.append(host) or 0)
+    assert run(capsys, "run")[0] == 0
+    assert isinstance(given[0], hosts.ProcessHost)
+    code, _, err = run(capsys, "run", "--host", "herdr")
+    assert code == 4
+    assert "herdr" in err
+    assert len(given) == 1
 
 
 def test_hook_creates_checkout_cache_of_payload_cwd(
@@ -189,3 +206,33 @@ def test_hook_without_agent_env_creates_nothing(
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(json.dumps({"cwd": str(sibling)})))
     assert run(capsys, "hook", "ask") == (0, "", "")
     assert not (sibling / ".cache").exists()
+
+
+def test_task_done_command(repo: Path, monkeypatch, capsys, as_member):
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(cli, "_titler", lambda root: lambda text: "Some Title")
+    as_member("a")
+    code, out, _ = run(capsys, "task", "add", "the refresh endpoint", "--slug", "refresh",
+                       "--json")
+    assert code == 0
+    task = json.loads(out)["task"]
+    assert task["status"] == "open"
+    task_id = task["id"]
+    code, out, _ = run(capsys, "item", "add", "--task", str(task_id), "--role", "coder",
+                       "write it", "--json")
+    item_id = json.loads(out)["item"]
+    code, _, err = run(capsys, "task", "done", str(task_id), "--json")
+    assert code == cli.EXIT_REFUSED
+    assert str(item_id) in err
+    conn = db.connect(repo)
+    try:
+        with db.write_tx(conn):
+            conn.execute("UPDATE items SET status = 'done' WHERE id = ?", (item_id,))
+    finally:
+        conn.close()
+    code, out, _ = run(capsys, "task", "done", str(task_id), "--json")
+    assert code == 0
+    assert json.loads(out) == {"task": task_id, "status": "done"}
+    code, out, _ = run(capsys, "task", "done", str(task_id))
+    assert code == 0
+    assert f"Task {task_id} done." in out

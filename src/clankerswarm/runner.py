@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import shutil
 import signal
@@ -15,9 +14,9 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from clankerswarm import db, identity, liveness, messaging, reconcile
+from clankerswarm import db, identity, liveness, messaging, reconcile, telemetry
 from clankerswarm.config import Config, ConfigError, config_hash, load_config
-from clankerswarm.herdr import HerdrError
+from clankerswarm.hosts import HostError
 from clankerswarm.paths import state_dir
 from clankerswarm.providers import Provider, ProviderError, get_provider
 from clankerswarm.reconcile import (
@@ -57,8 +56,13 @@ def first_prompt(agent_id: str, role: str, repo: str) -> str:
     )
 
 
+def roles_dir(root: Path) -> Path:
+    """The checkout's directory of role files."""
+    return Path(root) / "clankerswarm" / "roles"
+
+
 def role_file(root: Path, role: str) -> Path:
-    return Path(root) / "clankerswarm" / "roles" / f"{role}.md"
+    return roles_dir(root) / f"{role}.md"
 
 
 def self_command() -> str:
@@ -169,16 +173,16 @@ def _ensure_orchestrator(conn: sqlite3.Connection) -> None:
         identity._register(conn, ORCHESTRATOR, "orchestrator")
 
 
-# --- the herdr side -----------------------------------------------------------------------
+# --- the host side ------------------------------------------------------------------------
 
 
-def herdr_view(herdr) -> HerdrView:
-    """What herdr shows now, for `reconcile.plan`."""
-    tabs = herdr.tabs()
+def host_view(host) -> HerdrView:
+    """What the host (herdr, or the process host) shows now, for `reconcile.plan`."""
+    tabs = host.tabs()
     return HerdrView(
-        workspaces=set(herdr.workspaces()),
+        workspaces=set(host.workspaces()),
         tabs={t["tab_id"] for t in tabs},
-        agents_by_pane={a["pane_id"]: a["agent_status"] for a in herdr.agents()},
+        agents_by_pane={a["pane_id"]: a["agent_status"] for a in host.agents()},
         tab_labels={t["tab_id"]: t.get("label", "") for t in tabs},
     )
 
@@ -188,16 +192,18 @@ def apply(
     *,
     conn: sqlite3.Connection,
     root: Path,
-    herdr,
+    host,
     provider_for: Callable[[str], Provider],
     settings_file: Path,
     config: Config | None = None,
     report: Report | None = None,
+    telemetry_port: int | None = None,
 ) -> None:
     """Carry out the planned actions; one that fails is reported and retried on the next pass.
 
     A role's workspace is created with its first agent, which takes the workspace's first tab;
-    every other agent gets a tab of its own. Each tab carries all three environment variables.
+    every other agent gets a tab of its own. Each tab carries all three environment variables,
+    and with a `telemetry_port` the OpenTelemetry export to this run's receiver.
     """
     root = Path(root)
     repo = root.name
@@ -220,13 +226,15 @@ def apply(
             "CLANKERSWARM_ROLE": role,
             "CLANKERSWARM_AGENT_ID": agent_id,
         }
+        if telemetry_port is not None:
+            env.update(telemetry.otel_env(telemetry_port, agent_id, role))
         stored_session = row["session_id"]
         resume = stored_session is not None and provider.session_exists(root, stored_session)
         session_id = stored_session if resume else str(uuid.uuid4())
         label = reconcile.tab_label(_agent_row(conn, agent_id))
         stored = role_workspaces(conn).get(role)
         if role in pending_workspace or stored is None:
-            workspace, tab, pane = herdr.create_workspace(root, f"{role} · {repo}", env)
+            workspace, tab, pane = host.create_workspace(root, f"{role} · {repo}", env)
             with db.write_tx(conn):
                 conn.execute(
                     "INSERT INTO roles(name, herdr_workspace, next_n) VALUES (?, ?, 1) "
@@ -234,17 +242,17 @@ def apply(
                     (role, workspace),
                 )
             pending_workspace.discard(role)
-            herdr.rename_tab(tab, label)
+            host.rename_tab(tab, label)
         elif row["herdr_tab"] is not None and row["herdr_tab"] in {
-            t["tab_id"] for t in herdr.tabs(stored)
+            t["tab_id"] for t in host.tabs(stored)
         }:
             workspace, tab, pane = stored, row["herdr_tab"], row["herdr_pane"]
-            if _pane_hosts_agent(herdr, pane):
+            if _pane_hosts_agent(host, pane):
                 report(f"{agent_id}: an agent already runs in pane {pane}; nothing started")
                 return
         else:
             workspace = stored
-            tab, pane = herdr.create_tab(workspace, root, label, env)
+            tab, pane = host.create_tab(workspace, root, label, env)
         _set_place(conn, agent_id, workspace, tab, pane)
         args = provider.launch_args(
             role_file=role_file(root, role),
@@ -256,11 +264,11 @@ def apply(
             first_prompt=RESUME_PROMPT if resume else first_prompt(agent_id, role, repo),
         )
         try:
-            herdr.agent_start(agent_id, provider.herdr_kind, pane, args)
-        except HerdrError as exc:
+            host.agent_start(agent_id, provider.herdr_kind, pane, args)
+        except HostError as exc:
             try:
-                hosted = _pane_hosts_agent(herdr, pane)
-            except HerdrError:
+                hosted = _pane_hosts_agent(host, pane)
+            except HostError:
                 hosted = False
             if not hosted:
                 raise
@@ -290,18 +298,18 @@ def apply(
             elif isinstance(action, CloseTab):
                 row = _member(conn, action.agent_id)
                 try:
-                    herdr.close_tab(row["herdr_tab"])
-                except HerdrError:
-                    if row["herdr_tab"] in {t["tab_id"] for t in herdr.tabs()}:
+                    host.close_tab(row["herdr_tab"])
+                except HostError:
+                    if row["herdr_tab"] in {t["tab_id"] for t in host.tabs()}:
                         raise
                 _set_place(conn, action.agent_id, row["herdr_workspace"], None, None)
             elif isinstance(action, CloseRoleWorkspace):
                 workspace = role_workspaces(conn).get(action.role)
                 if workspace is not None:
                     try:
-                        herdr.close_workspace(workspace)
-                    except HerdrError:
-                        if workspace in herdr.workspaces():
+                        host.close_workspace(workspace)
+                    except HostError:
+                        if workspace in host.workspaces():
                             raise
                 with db.write_tx(conn):
                     conn.execute(
@@ -313,23 +321,23 @@ def apply(
                         (action.role,),
                     )
             elif isinstance(action, Rename):
-                herdr.rename_tab(_member(conn, action.agent_id)["herdr_tab"], action.label)
+                host.rename_tab(_member(conn, action.agent_id)["herdr_tab"], action.label)
             elif isinstance(action, NotifyBlocked):
-                _notify_blocked(conn, root, herdr, action.agent_id)
+                _notify_blocked(conn, root, host, action.agent_id)
             report(f"done {action!r}")
-        except (HerdrError, ProviderError, sqlite3.Error, messaging.MessagingError) as exc:
+        except (HostError, ProviderError, sqlite3.Error, messaging.MessagingError) as exc:
             report(f"failed {action!r}: {exc}")
 
 
-def _pane_hosts_agent(herdr, pane: str | None) -> bool:
-    """herdr detects an agent (any status) in `pane`."""
-    return pane is not None and any(a["pane_id"] == pane for a in herdr.agents())
+def _pane_hosts_agent(host, pane: str | None) -> bool:
+    """The host detects an agent (any status) in `pane`."""
+    return pane is not None and any(a["pane_id"] == pane for a in host.agents())
 
 
-def _notify_blocked(conn: sqlite3.Connection, root: Path, herdr, agent_id: str) -> None:
-    """A herdr notification for the owner and a direct message to the orchestrator."""
+def _notify_blocked(conn: sqlite3.Connection, root: Path, host, agent_id: str) -> None:
+    """The host's notification for the owner and a direct message to the orchestrator."""
     row = _member(conn, agent_id)
-    herdr.notify(
+    host.notify(
         f"clankerswarm: {agent_id} is blocked",
         f"{agent_id} waits on a permission prompt; answer it in its tab in {root.name}.",
     )
@@ -376,10 +384,13 @@ def orchestrator_argv(
     return [*argv, "--session-id", session_id]
 
 
-def orchestrator_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The owner's environment as the orchestrator's: its ID set, the agents' markers removed."""
+def orchestrator_env(env: Mapping[str, str], telemetry_port: int | None = None) -> dict[str, str]:
+    """The owner's environment as the orchestrator's: its ID set, the agents' markers removed;
+    with a `telemetry_port`, the OpenTelemetry export to this run's receiver."""
     out = {k: v for k, v in env.items() if k not in ("CLANKERSWARM_AGENT", "CLANKERSWARM_ROLE")}
     out["CLANKERSWARM_AGENT_ID"] = ORCHESTRATOR
+    if telemetry_port is not None:
+        out.update(telemetry.otel_env(telemetry_port, ORCHESTRATOR, ORCHESTRATOR))
     return out
 
 
@@ -393,13 +404,15 @@ class _Reconciler:
         self,
         conn,
         root: Path,
-        herdr,
+        host,
         settings_file: Path,
         report: Report,
         provider_for: Callable[[str], Provider] = get_provider,
+        telemetry_port: int | None = None,
     ) -> None:
-        self.conn, self.root, self.herdr = conn, Path(root), herdr
+        self.conn, self.root, self.host = conn, Path(root), host
         self.provider_for = provider_for
+        self.telemetry_port = telemetry_port
         self.settings_file, self.report = settings_file, report
         self.hash: str | None = None
         self.config = Config()
@@ -431,9 +444,9 @@ class _Reconciler:
         self._reload()
         skipped = self.skipped
         try:
-            view = herdr_view(self.herdr)
-        except HerdrError as exc:
-            self.report(f"herdr: {exc}")
+            view = host_view(self.host)
+        except HostError as exc:
+            self.report(f"host: {exc}")
             return
         agents = [a for a in agent_rows(self.conn, self.notified) if a.role not in skipped]
         # A notice is sent once per blocking: forgotten when the agent is no longer blocked.
@@ -446,11 +459,12 @@ class _Reconciler:
             actions,
             conn=self.conn,
             root=self.root,
-            herdr=self.herdr,
+            host=self.host,
             provider_for=self.provider_for,
             settings_file=self.settings_file,
             config=self.usable,
             report=self.report,
+            telemetry_port=self.telemetry_port,
         )
         self.notified |= {a.agent_id for a in actions if isinstance(a, NotifyBlocked)}
 
@@ -472,20 +486,18 @@ def run(
     root: Path,
     env: Mapping[str, str],
     *,
-    herdr,
+    host,
     poll: float = 3.0,
     orchestrator_cmd: str | Sequence[str] | None = None,
     provider_for: Callable[[str], Provider] = get_provider,
 ) -> int:
-    """The swarm's lifetime: live while this returns not; 0 once the orchestrator exits."""
+    """The swarm's lifetime: live while this returns not; 0 once the orchestrator exits.
+
+    `host` is `hosts.choose_host`'s pick (its refusals are made there). The OTLP receiver lives
+    as long as this; on exit a host with a `shutdown()` (the process host) stops its agents."""
     root = Path(root)
     if env.get("CLANKERSWARM_AGENT") == "1":
         return _refuse("an agent never runs the swarm")
-    if env.get("TERM_PROGRAM") != "herdr":
-        return _refuse("run it in a herdr pane")
-    herdr_bin = getattr(herdr, "bin", "herdr")
-    if shutil.which(herdr_bin, path=env.get("PATH", os.defpath)) is None:
-        return _refuse(f"no `{herdr_bin}` on PATH")
     try:
         lock = liveness.hold_run_lock(root)
     except liveness.AlreadyRunning as exc:
@@ -495,6 +507,7 @@ def run(
     previous = {}
     proc: subprocess.Popen | None = None
     conn = None
+    receiver: telemetry.Receiver | None = None
 
     try:
         if in_main:
@@ -502,21 +515,23 @@ def run(
                 previous[sig] = signal.signal(sig, _raise_stop)
         conn = db.connect(root)
         to_file = _log_to_file(root)
+        receiver = telemetry.Receiver(root)
+        port = receiver.start()
 
         def loud(line: str) -> None:
             to_file(line)
-            if line.startswith(("failed", "role ", "clankerswarm.yaml", "herdr")):
+            if line.startswith(("failed", "role ", "clankerswarm.yaml", "host")):
                 print(f"clankerswarm: {line}", file=sys.stderr)
 
         settings_file = write_settings(root, self_command())
-        reconciler = _Reconciler(conn, root, herdr, settings_file, loud, provider_for)
+        reconciler = _Reconciler(conn, root, host, settings_file, loud, provider_for, port)
         reconciler.pass_()
         tab = env.get("HERDR_TAB_ID")
         if tab:
             try:
-                herdr.rename_tab(tab, f"{ORCHESTRATOR} · {root.name}")
-            except HerdrError as exc:
-                loud(f"herdr: {exc}")
+                host.rename_tab(tab, f"{ORCHESTRATOR} · {root.name}")
+            except HostError as exc:
+                loud(f"host: {exc}")
 
         cmd = orchestrator_cmd or env.get(ORCHESTRATOR_CMD_ENV)
         if cmd:
@@ -531,7 +546,7 @@ def run(
             # reaches run too, and must not end the swarm. Its own exit does. A Python handler,
             # not SIG_IGN, so that the orchestrator does not inherit the ignore across exec.
             signal.signal(signal.SIGINT, _ignore)
-        proc = subprocess.Popen(argv, cwd=root, env=orchestrator_env(env))
+        proc = subprocess.Popen(argv, cwd=root, env=orchestrator_env(env, port))
         while True:
             try:
                 proc.wait(timeout=poll)
@@ -555,6 +570,11 @@ def run(
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        shutdown = getattr(host, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+        if receiver is not None:
+            receiver.close()
         if conn is not None:
             conn.close()
         lock.close()

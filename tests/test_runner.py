@@ -2,14 +2,15 @@ import json
 import os
 import shlex
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
-from fakes import FakeHerdr, FakeProvider, FlakyHerdr, HeldStartHerdr
+from fakes import FakeHerdr, FakeProvider, FlakyHerdr, HeldStartHerdr, write_fake_claude
 
-from clankerswarm import cli, db, liveness, runner
+from clankerswarm import cli, db, hosts, liveness, runner, telemetry
 from clankerswarm.paths import state_dir
 from clankerswarm.providers import get_provider
 
@@ -30,6 +31,21 @@ def swarm(repo: Path, monkeypatch) -> Path:
     return repo
 
 
+@pytest.fixture
+def ports(monkeypatch) -> list[int]:
+    """The ports of the receivers `run` starts, in order."""
+    started: list[int] = []
+
+    class Recording(telemetry.Receiver):
+        def start(self) -> int:
+            port = super().start()
+            started.append(port)
+            return port
+
+    monkeypatch.setattr(telemetry, "Receiver", Recording)
+    return started
+
+
 def herdr_env(**extra: str) -> dict[str, str]:
     return {"TERM_PROGRAM": "herdr", "HERDR_TAB_ID": "w0:t1", "PATH": os.environ["PATH"], **extra}
 
@@ -44,7 +60,7 @@ def start(
     return runner.run(
         root,
         env if env is not None else herdr_env(),
-        herdr=fake,
+        host=fake,
         poll=0.05,
         orchestrator_cmd=cmd,
         provider_for=provider or FakeProvider(all_exist=True),
@@ -70,25 +86,11 @@ def test_run_refuses_inside_agent(swarm, capsys):
     assert "agent" in capsys.readouterr().err
 
 
-def test_run_refuses_outside_herdr(swarm, capsys):
+def test_run_needs_no_herdr_pane(swarm):
+    """The herdr refusals are `hosts.choose_host`'s: `run` runs under the host it is given."""
     fake = FakeHerdr()
-    assert start(swarm, fake, env={"PATH": os.environ["PATH"]}) == 4
-    assert fake.calls == []
-    assert "herdr" in capsys.readouterr().err
-
-
-def test_run_refuses_without_herdr_on_path(swarm, capsys):
-    fake = FakeHerdr()
-    fake.bin = "clankerswarm-no-such-herdr"
-    held = liveness.hold_run_lock(swarm)  # refused before the lock: not "already running"
-    try:
-        assert start(swarm, fake) == 4
-    finally:
-        held.close()
-    assert fake.calls == []
-    err = capsys.readouterr().err
-    assert "clankerswarm-no-such-herdr" in err and "PATH" in err
-    assert "already running" not in err
+    assert start(swarm, fake, env={"PATH": os.environ["PATH"]}) == 0
+    assert [s[1] for s in calls(fake, "agent_start")] == ["coder-1"]
 
 
 def test_run_refuses_second_instance(swarm, capsys):
@@ -102,7 +104,7 @@ def test_run_refuses_second_instance(swarm, capsys):
     assert "already running" in capsys.readouterr().err
 
 
-def test_run_starts_role_workspaces_and_agents(swarm):
+def test_run_starts_role_workspaces_and_agents(swarm, ports):
     (swarm / "clankerswarm.yaml").write_text("roles:\n  coder: { count: 2 }\n")
     fake = FakeHerdr()
     assert start(swarm, fake) == 0
@@ -112,12 +114,14 @@ def test_run_starts_role_workspaces_and_agents(swarm):
     assert ws_call[2] == f"coder · {swarm.name}"
     tabs = list(fake.tab_rows.values())
     assert sorted(t["label"] for t in tabs) == ["coder-1 · idle", "coder-2 · idle"]
+    [port] = ports
     for tab in tabs:
         agent_id = tab["label"].split(" ")[0]
         assert tab["env"] == {
             "CLANKERSWARM_AGENT": "1",
             "CLANKERSWARM_ROLE": "coder",
             "CLANKERSWARM_AGENT_ID": agent_id,
+            **telemetry.otel_env(port, agent_id, "coder"),
         }
     starts = calls(fake, "agent_start")
     assert [s[1] for s in starts] == ["coder-1", "coder-2"]
@@ -307,7 +311,7 @@ def test_relaunch_never_starts_into_a_pane_hosting_an_agent(swarm):
             [runner.Relaunch("coder-1")],
             conn=conn,
             root=swarm,
-            herdr=fake,
+            host=fake,
             provider_for=FakeProvider(all_exist=True),
             settings_file=state_dir(swarm) / "claude-settings.json",
         )
@@ -385,3 +389,59 @@ def test_cli_run_refused_inside_agent(swarm, monkeypatch, capsys):
     monkeypatch.chdir(swarm)
     monkeypatch.setenv("CLANKERSWARM_AGENT", "1")
     assert cli.main(["run"]) == 4
+
+
+def test_run_sets_otel_env(swarm, ports, tmp_path):
+    """Every agent's tab and the orchestrator export their events to this run's receiver."""
+    (swarm / "clankerswarm.yaml").write_text("roles:\n  coder: { count: 2 }\n")
+    out = tmp_path / "env.json"
+    dump = f"import json, os; json.dump(dict(os.environ), open({str(out)!r}, 'w'))"
+    cmd = shlex.join([sys.executable, "-c", dump])
+    fake = FakeHerdr()
+    assert start(swarm, fake, cmd=cmd) == 0
+    [port] = ports
+    endpoint = f"http://127.0.0.1:{port}"
+    [ws] = calls(fake, "create_workspace")
+    [tab] = calls(fake, "create_tab")
+    for env, agent in ((ws[3], "coder-1"), (tab[4], "coder-2")):
+        assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == endpoint
+        assert env["OTEL_RESOURCE_ATTRIBUTES"] == (
+            f"clankerswarm.member={agent},clankerswarm.role=coder"
+        )
+        assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
+    orchestrator = json.loads(out.read_text())
+    assert orchestrator["OTEL_EXPORTER_OTLP_ENDPOINT"] == endpoint
+    assert orchestrator["OTEL_RESOURCE_ATTRIBUTES"] == (
+        "clankerswarm.member=orchestrator,clankerswarm.role=orchestrator"
+    )
+    assert orchestrator["OTEL_METRICS_EXPORTER"] == "none"
+
+
+def test_run_process_host_relaunches_gone_agent(swarm, tmp_path, monkeypatch):
+    """An agent whose process exited is gone: the next pass relaunches it, `--resume`."""
+    argv_file = tmp_path / "argv.jsonl"
+    monkeypatch.setenv("FAKE_CLAUDE_ARGV", str(argv_file))
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP", "0")
+    host = hosts.ProcessHost(swarm, claude=write_fake_claude(tmp_path))
+    assert start(swarm, host, cmd="sh -c 'sleep 1'", env={"PATH": os.environ["PATH"]}) == 0
+    starts = [json.loads(line) for line in argv_file.read_text().splitlines()]
+    assert len(starts) >= 2
+    sid = member(swarm, "coder-1")["session_id"]
+    assert "--session-id" in starts[0] and starts[0][starts[0].index("--session-id") + 1] == sid
+    assert starts[1][4:6] == ["--resume", sid]
+    row = member(swarm, "coder-1")
+    assert row["herdr_tab"] == row["herdr_pane"] == "proc:coder-1"
+    assert row["herdr_workspace"] == "proc:coder"
+
+
+def test_run_process_host_closes_agents_on_exit(swarm, tmp_path, monkeypatch):
+    """The process host's agents do not outlive `run`."""
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP", "60")
+    host = hosts.ProcessHost(swarm, claude=write_fake_claude(tmp_path))
+    assert start(swarm, host, env={"PATH": os.environ["PATH"]}) == 0
+    assert host.agents() == []
+    assert all(proc.poll() is not None for proc in host._procs.values())
+
+
+def test_roles_dir_holds_role_files(tmp_path):
+    assert runner.role_file(tmp_path, "coder").parent == runner.roles_dir(tmp_path)

@@ -314,3 +314,67 @@ def test_cli_task_and_item_commands(repo: Path, monkeypatch, capsys):
     assert cli.main(["item", "done", str(items[0]["id"]), "x"]) == 4
     assert "is not yours" in capsys.readouterr().err
     assert cli.main(["task", "remove", str(task_id)]) == 0
+
+
+def test_add_item_sets_created_at(conn, repo: Path, task):
+    item_id = work.add_item(conn, task.id, "coder", "write the endpoint", "architect-1")
+    row = conn.execute("SELECT created_at FROM items WHERE id = ?", (item_id,)).fetchone()
+    assert row["created_at"]
+
+
+def test_new_task_is_open(conn, repo: Path, task):
+    assert task.status == "open"
+    row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert (row["status"], row["started_at"], row["done_at"]) == ("open", None, None)
+
+
+def test_first_claim_starts_task(conn, repo: Path, task):
+    _, item_id, _, _ = claimed(conn, repo, task)
+    item = conn.execute("SELECT claimed_at FROM items WHERE id = ?", (item_id,)).fetchone()
+    row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert row["status"] == "in_progress"
+    assert row["started_at"] == item["claimed_at"]
+    conn.execute("UPDATE tasks SET started_at = 'first' WHERE id = ?", (task.id,))
+    work.add_item(conn, task.id, "coder", "another", "architect-1")
+    second = add_agent(conn, "coder-2", "coder")
+    assert claim(conn, repo, second) is not None
+    row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert (row["status"], row["started_at"]) == ("in_progress", "first")
+
+
+def test_task_done_refused_while_items_open(conn, repo: Path, task):
+    _, claimed_id, _, _ = claimed(conn, repo, task)
+    queued_id = work.add_item(conn, task.id, "code-reviewer", "review it", "architect-1")
+    architect = add_agent(conn, "architect-1", "architect")
+    with pytest.raises(Refused) as refused:
+        work.task_done(conn, repo, architect, task.id)
+    assert str(claimed_id) in str(refused.value)
+    assert str(queued_id) in str(refused.value)
+    row = conn.execute("SELECT status, done_at FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert (row["status"], row["done_at"]) == ("in_progress", None)
+
+
+def test_task_done_sets_done(conn, repo: Path, task):
+    coder, item_id, sub, _ = claimed(conn, repo, task)
+    commit(sub, "endpoint.py")
+    work.item_done(conn, repo, coder, item_id, "endpoint written")
+    architect = add_agent(conn, "architect-1", "architect")
+    work.task_done(conn, repo, architect, task.id)
+    row = conn.execute("SELECT status, done_at FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert row["status"] == "done"
+    assert row["done_at"]
+
+
+def test_task_done_idempotent(conn, repo: Path, task):
+    architect = add_agent(conn, "architect-1", "architect")
+    work.task_done(conn, repo, architect, task.id)
+    first = conn.execute("SELECT done_at FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    work.task_done(conn, repo, architect, task.id)
+    row = conn.execute("SELECT status, done_at FROM tasks WHERE id = ?", (task.id,)).fetchone()
+    assert (row["status"], row["done_at"]) == ("done", first["done_at"])
+
+
+def test_task_done_unknown_task(conn, repo: Path):
+    architect = add_agent(conn, "architect-1", "architect")
+    with pytest.raises(work.WorkError, match="unknown task 99"):
+        work.task_done(conn, repo, architect, 99)

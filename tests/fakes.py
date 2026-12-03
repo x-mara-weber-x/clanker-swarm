@@ -185,3 +185,31 @@ class HeldStartHerdr(FakeHerdr):
             self.held -= 1
             self.agent_rows[pane]["agent_status"] = "blocked"
             raise HerdrError("agent_not_ready: agent is blocked")
+
+
+FAKE_CLAUDE = """#!{python}
+import json, os, signal, sys, time
+
+if os.environ.get("FAKE_CLAUDE_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+record = os.environ.get("FAKE_CLAUDE_ARGV")
+if record:
+    with open(record, "a") as handle:
+        handle.write(json.dumps(sys.argv[1:]) + "\\n")
+print(json.dumps({{"type": "system", "agent": os.environ.get("CLANKERSWARM_AGENT_ID")}}))
+sys.stdout.flush()
+print("fake claude stderr", file=sys.stderr)
+time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", "0")))
+"""
+
+
+def write_fake_claude(directory) -> str:
+    """A fake `claude` for the process host: appends its argv as one JSON line to
+    `$FAKE_CLAUDE_ARGV` (when set), prints one stream-json line, sleeps `$FAKE_CLAUDE_SLEEP`
+    seconds; ignores SIGTERM when `$FAKE_CLAUDE_IGNORE_TERM` is set. Returns its path."""
+    from pathlib import Path
+
+    path = Path(directory) / "claude"
+    path.write_text(FAKE_CLAUDE.format(python=sys.executable))
+    path.chmod(0o755)
+    return str(path)

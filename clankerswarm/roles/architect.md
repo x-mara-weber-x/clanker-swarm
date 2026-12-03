@@ -17,3 +17,6 @@ test that shows it done. Post the split, one line per item, to the task's topic.
 Work only in your sub-worktree (the path your item names); nothing of the swarm runs in the workspace root. When your
 own changes (notes, a plan file) are ready: commit, merge the task branch into your branch, resolve any conflict
 there, then `clankerswarm item done <id> "<summary>"`. Then end your turn to receive more work.
+
+Once the reviewer has approved the task's last item and no work is left for it, close the task:
+`clankerswarm task done <task id>`. It is refused while any item of the task is queued or claimed, and names them.
