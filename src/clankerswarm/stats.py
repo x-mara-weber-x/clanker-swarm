@@ -1,4 +1,8 @@
-"""`clankerswarm stats`: tokens, cost and time from `usage`, by task, item, role and member."""
+"""`clankerswarm stats`: tokens, cost and time from `usage`.
+
+The roster's usage (rows without a `call`) by task, item, role and member; the call workers'
+usage (rows with a `call`) apart from it, per call and per call tree (`calls.root`).
+"""
 
 from __future__ import annotations
 
@@ -50,18 +54,26 @@ def _add_wall(totals: list[float | None]) -> float | None:
 def collect(conn: sqlite3.Connection, task: int | None = None) -> dict:
     """The totals and their breakdowns; `task` limits every part to one task.
 
+    `totals`, `by_task`, `by_item`, `by_role` and `by_member` are the roster's usage only;
+    the call workers' (`usage.call` set) is in `by_call` and `by_tree`, which a `task`
+    leaves empty (a call has no task). `since` is the first event of either.
+
     `wall_seconds`: a task's `done_at − started_at`, an item's `done_at − claimed_at` (now
     while open); a role's or member's, the sum over the items it claimed; the totals', the
-    sum over the tasks.
+    sum over the tasks; a call's `closed_at − started_at`, a tree's its root call's.
     """
     now = datetime.now(UTC)
-    where, params = (" WHERE task = ?", (task,)) if task is not None else ("", ())
-    since = conn.execute(f"SELECT MIN(ts) FROM usage{where}", params).fetchone()[0]
+    if task is not None:
+        where, params = " WHERE call IS NULL AND task = ?", (task,)
+        since = conn.execute(f"SELECT MIN(ts) FROM usage{where}", params).fetchone()[0]
+    else:
+        where, params = " WHERE call IS NULL", ()
+        since = conn.execute("SELECT MIN(ts) FROM usage").fetchone()[0]
     totals = conn.execute(f"SELECT {SUMS} FROM usage{where}", params).fetchone()
 
     task_rows = conn.execute(
-        f"SELECT id, slug, status, started_at, done_at FROM tasks{where.replace('task', 'id')} "
-        "ORDER BY id",
+        "SELECT id, slug, status, started_at, done_at FROM tasks"
+        f"{' WHERE id = ?' if task is not None else ''} ORDER BY id",
         params,
     ).fetchall()
     task_sums = _sums(conn, "task", where, params)
@@ -78,8 +90,8 @@ def collect(conn: sqlite3.Connection, task: int | None = None) -> dict:
         )
 
     item_rows = conn.execute(
-        f"SELECT id, task, role, claimed_by, status, claimed_at, done_at FROM items{where} "
-        "ORDER BY id",
+        "SELECT id, task, role, claimed_by, status, claimed_at, done_at FROM items"
+        f"{' WHERE task = ?' if task is not None else ''} ORDER BY id",
         params,
     ).fetchall()
     item_sums = _sums(conn, "item", where, params)
@@ -120,7 +132,47 @@ def collect(conn: sqlite3.Connection, task: int | None = None) -> dict:
         "by_item": by_item,
         "by_role": breakdown("role", role_wall),
         "by_member": breakdown("member", member_wall),
+        **(_calls(conn, now) if task is None else {"by_call": [], "by_tree": []}),
     }
+
+
+def _calls(conn: sqlite3.Connection, now: datetime) -> dict:
+    """`by_call` and `by_tree`: the call workers' usage, per call and per tree."""
+    call_sums = _sums(conn, "call", " WHERE call IS NOT NULL", ())
+    tree_rows = conn.execute(
+        f"SELECT calls.root AS k, {SUMS} FROM usage JOIN calls ON calls.id = usage.call "
+        "GROUP BY calls.root"
+    ).fetchall()
+    tree_sums = {row["k"]: {key: row[key] for key in METRICS} for row in tree_rows}
+    rows = conn.execute(
+        "SELECT id, root, parent, depth, skill, status, started_at, closed_at FROM calls "
+        "ORDER BY id"
+    ).fetchall()
+    by_call = []
+    counts: dict[int, int] = {}
+    for row in rows:
+        counts[row["root"]] = counts.get(row["root"], 0) + 1
+        by_call.append({
+            "call": row["id"], "root": row["root"], "parent": row["parent"],
+            "depth": row["depth"], "skill": row["skill"], "status": row["status"],
+            **call_sums.pop(row["id"], _zero()),
+            "wall_seconds": _seconds(row["started_at"], row["closed_at"], now),
+        })
+    for key, sums in sorted(call_sums.items()):
+        by_call.append({
+            "call": key, "root": None, "parent": None, "depth": None, "skill": None,
+            "status": None, **sums, "wall_seconds": None,
+        })
+    by_tree = [
+        {
+            "root": row["id"], "skill": row["skill"], "status": row["status"],
+            "calls": counts[row["id"]], **tree_sums.get(row["id"], _zero()),
+            "wall_seconds": _seconds(row["started_at"], row["closed_at"], now),
+        }
+        for row in rows
+        if row["id"] == row["root"]
+    ]
+    return {"by_call": by_call, "by_tree": by_tree}
 
 
 COLUMNS = (
@@ -168,6 +220,9 @@ def render(data: dict) -> str:
         ("item", "by_item", lambda row: f"{row['item']} {row['member'] or '-'}"),
         ("role", "by_role", lambda row: row["role"] or "-"),
         ("member", "by_member", lambda row: row["member"] or "-"),
+        ("tree", "by_tree", lambda row: f"{row['root']} {row['skill']} ({row['calls']} calls)"),
+        ("call", "by_call", lambda row: f"{row['call']} -" if row["skill"] is None else
+         f"{row['call']} {'  ' * (row['depth'] or 0)}{row['skill']} (tree {row['root']})"),
     )
     for title, key, label in sections:
         if data[key]:

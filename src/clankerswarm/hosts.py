@@ -181,7 +181,7 @@ class ProcessHost:
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
-                cwd=self.root,
+                cwd=tab["cwd"] or self.root,  # the tab's directory: a call's worktree
                 env=env,
                 start_new_session=True,  # a Ctrl-C in run's terminal does not reach the agents
             )

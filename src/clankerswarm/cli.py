@@ -6,13 +6,19 @@ import argparse
 import functools
 import json
 import os
+import signal
 import sys
+import time
 from dataclasses import asdict
 from pathlib import Path
 
 from clankerswarm import (
+    callhooks,
+    calls,
     config,
     db,
+    design,
+    engine,
     gitops,
     hooks,
     hosts,
@@ -22,6 +28,7 @@ from clankerswarm import (
     paths,
     render,
     runner,
+    skills,
     stats,
     titles,
     work,
@@ -37,6 +44,9 @@ EXIT_SHUT_DOWN = 3
 EXIT_REFUSED = 4
 
 SHUT_DOWN_TEXT = "The swarm is shut down. End your turn."
+END_TURN_TEXT = "End your turn now: what you await comes back as your next input."
+# How often the lead's `await` reads the store.
+AWAIT_POLL_SECONDS = 1.0
 # Commands that change shared state: refused for an agent while the swarm is shut down.
 STATE_CHANGING = {
     "send",
@@ -128,22 +138,268 @@ def _parser() -> argparse.ArgumentParser:
     add_agent = sub.add_parser("add-agent", help="raise a role's count in clankerswarm.yaml")
     add_agent.add_argument("--role", required=True)
     add_agent.add_argument("--json", action="store_true", help="print a JSON object")
-    stats_cmd = sub.add_parser("stats", help="tokens, cost and time by task, item, role, member")
+    stats_cmd = sub.add_parser(
+        "stats", help="tokens, cost and time by task, item, role, member, call and call tree"
+    )
     stats_cmd.add_argument("--task", type=int, help="only this task")
     stats_cmd.add_argument("--json", action="store_true", help="print a JSON object")
 
     bench_cli.add_parser(sub)
+    _call_parsers(sub)
 
     hook = sub.add_parser("hook", help="the provider hooks (run by the agent CLI, not by hand)")
     hook_sub = hook.add_subparsers(dest="hook_command", required=True)
     hook_sub.add_parser("stop", help="the Stop hook: the checkpoint between turns")
     hook_sub.add_parser("ask", help="deny AskUserQuestion: there is no user")
+    hook_sub.add_parser("call-stop", help="a call worker's Stop hook: hold its wait")
+    hook_sub.add_parser("call-start", help="a call worker's SessionStart hook: where it stands")
+    hook_sub.add_parser("call-compact", help="a call worker's PreCompact hook: its hand-off note")
+
+    design_cmd = sub.add_parser(
+        "design", help="cut the branch and worktree of a brief, then start the lead's brainstorm"
+    )
+    design_cmd.add_argument("brief", nargs="+", help="a brief (<name>.md) or a sentence")
+
+    engine_cmd = sub.add_parser("engine", help="the project's engine: launches and resumes workers")
+    engine_sub = engine_cmd.add_subparsers(dest="engine_command", required=True)
+    engine_run = engine_sub.add_parser("run", help="run the engine here (`call` starts it)")
+    engine_run.add_argument("--host", help="herdr or process (default: herdr inside herdr)")
+    engine_sub.add_parser("status", help="whether the engine runs, and the open calls")
+    engine_sub.add_parser("stop", help="stop the engine (SIGTERM)")
+    for cmd in engine_sub.choices.values():
+        cmd.add_argument("--json", action="store_true", help="print a JSON object")
 
     for cmd in (
         task_add, task_list, task_remove, task_done, item_add, item_done, item_release, item_list
     ):
         cmd.add_argument("--json", action="store_true", help="print a JSON object")
     return parser
+
+
+def _call_parsers(sub) -> None:
+    """The call verbs (record §6.2, §6.3): a worker is `CLANKERSWARM_CALL`, the lead its session."""
+    call = sub.add_parser("call", help="call an agent by its skill; prints the call's id")
+    call.add_argument("skill")
+    call.add_argument("--input", action="append", default=[], metavar="K=V|K=@FILE",
+                      help="a named input: literal text, or a file's text read now")
+    call.add_argument("--context", action="append", default=[], metavar="REF",
+                      help="a context reference (file:, outcome:, a log link)")
+    call.add_argument("--tier", help="low, medium or max (default: agent.toml)")
+    call.add_argument("--budget", type=float, help="the tree's budget in USD (a root call only)")
+    call.add_argument("--lead", help="the lead's session id (default: CLAUDE_CODE_SESSION_ID)")
+    call.add_argument("--json", action="store_true", help="print a JSON object")
+
+    wait = sub.add_parser("await", help="await calls: a worker ends its turn, the lead blocks")
+    wait.add_argument("calls", type=int, nargs="+")
+    wait.add_argument("--any", action="store_true", help="wake on the first call that closes")
+    wait.add_argument("--timeout", type=float, help="the lead's seconds to wait (default: forever)")
+    wait.add_argument("--lead", help="the lead's session id (default: CLAUDE_CODE_SESSION_ID)")
+    wait.add_argument("--json", action="store_true", help="print a JSON object")
+
+    ret = sub.add_parser("return", help="a worker returns its outcome, once; the call closes")
+    ret.add_argument("outcome", help="a JSON object")
+    ret.add_argument("--json", action="store_true", help="print a JSON object")
+
+    ask = sub.add_parser("ask", help="a worker asks its tree's lead, then waits for the answer")
+    ask.add_argument("question")
+    ask.add_argument("--option", action="append", default=[], help="an option and what it produces")
+    ask.add_argument("--recommended", type=int, help="the recommended option, from 1")
+    ask.add_argument("--json", action="store_true", help="print a JSON object")
+
+    answer = sub.add_parser("answer", help="the lead answers a question; the asker wakes")
+    answer.add_argument("question", type=int)
+    answer.add_argument("text")
+    answer.add_argument("--lead", help="the lead's session id (default: CLAUDE_CODE_SESSION_ID)")
+    answer.add_argument("--json", action="store_true", help="print a JSON object")
+
+    effect = sub.add_parser("effect", help="mark a side effect before (start) and after (done)")
+    effect.add_argument("state", choices=("start", "done"))
+    effect.add_argument("what")
+    effect.add_argument("--json", action="store_true", help="print a JSON object")
+
+
+class _Usage(Exception):
+    """A call verb's argument is malformed (exit 2)."""
+
+
+def _worker_call(env: dict[str, str]) -> int | None:
+    value = env.get("CLANKERSWARM_CALL")
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise calls.CallError(f"CLANKERSWARM_CALL={value!r} is not a call id") from exc
+
+
+def _lead(args: argparse.Namespace, env: dict[str, str]) -> str:
+    lead = getattr(args, "lead", None) or env.get("CLAUDE_CODE_SESSION_ID")
+    if not lead:
+        raise calls.CallError("no caller: run inside a Claude session or pass --lead <session>")
+    return lead
+
+
+def _need_worker(env: dict[str, str], verb: str) -> int:
+    call_id = _worker_call(env)
+    if call_id is None:
+        raise calls.CallError(f"{verb} refused: only a worker (CLANKERSWARM_CALL) {verb}s")
+    return call_id
+
+
+def _ensure_engine(root: Path) -> None:
+    """The engine started when none runs (record §6.6: the next command that finds it gone
+    starts it again); a failure to start it is a warning, never the verb's failure."""
+    try:
+        engine.ensure_running(root)
+    except OSError as exc:
+        print(f"clankerswarm: the engine did not start: {exc}", file=sys.stderr)
+
+
+def _call_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    parent = _worker_call(env)
+    lead = "" if parent is not None else _lead(args, env)
+    worktree = paths.checkout_root(cwd) or root
+    skill_file = skills.resolve(worktree, args.skill)
+    tier = args.tier or skills.tier_of(skill_file)
+    effort = skills.effort_of(skill_file)
+    config.model_for(root, tier)
+    inputs = calls.parse_inputs(args.input, cwd=cwd)
+    budget = args.budget
+    if parent is None and budget is None:
+        budget = config.load_config(root).budget_usd
+    call, reattached = calls.open_call(
+        conn, skill=args.skill, inputs=inputs, context=args.context, parent=parent, lead=lead,
+        worktree=worktree, tier=tier, budget_usd=budget, effort=effort,
+    )
+    _ensure_engine(root)
+    if args.json:
+        print(json.dumps(
+            {"call": call.id, "root": call.root, "depth": call.depth, "reattached": reattached}
+        ))
+    else:
+        state = "re-attached" if reattached else "queued"
+        print(f"Call {call.id} {state}: {call.skill} (root {call.root}, depth {call.depth}).")
+    return EXIT_OK
+
+
+def _await_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    mode = "any" if args.any else "all"
+    waiter = _worker_call(env)
+    if waiter is not None:
+        wait = calls.register_wait(conn, waiter=waiter, lead=None, on=args.calls, mode=mode)
+        _ensure_engine(root)  # the engine that resumes the worker once its wait has something
+        if args.json:
+            print(json.dumps({"wait": wait, "on": args.calls, "mode": mode, "next": END_TURN_TEXT}))
+        else:
+            print(END_TURN_TEXT)
+        return EXIT_OK
+    wait = calls.register_wait(conn, waiter=None, lead=_lead(args, env), on=args.calls, mode=mode)
+    deadline = None if args.timeout is None else time.monotonic() + args.timeout
+    while True:
+        _ensure_engine(root)  # at entry and on each poll: an engine gone mid-wait starts again
+        got = calls.ready(conn, wait)
+        if got is not None:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            got = {"closed": [], "questions": [], "timeout": True}
+            break
+        time.sleep(AWAIT_POLL_SECONDS)
+    if args.json:
+        print(json.dumps(got))
+    else:
+        for closed in got["closed"]:
+            print(f"Call {closed['call']} closed: {json.dumps(closed['outcome'])}")
+        for question in got["questions"]:
+            print(f"Question {question['id']} from call {question['call']}: {question['text']}")
+            for n, option in enumerate(question["options"], 1):
+                mark = " (recommended)" if question["recommended"] == n else ""
+                print(f"  {n}. {option}{mark}")
+        if got.get("timeout"):
+            print("Nothing yet: await again.")
+    return EXIT_OK
+
+
+def _return_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    call_id = _need_worker(env, "return")
+    try:
+        outcome = json.loads(args.outcome)
+    except ValueError as exc:
+        raise _Usage(f"return: the outcome is not JSON: {exc}") from exc
+    if not isinstance(outcome, dict):
+        raise _Usage("return: the outcome must be a JSON object")
+    calls.return_call(conn, call_id, outcome)
+    if args.json:
+        print(json.dumps({"call": call_id, "status": "closed"}))
+    else:
+        print(f"Call {call_id} returned. End your turn.")
+    return EXIT_OK
+
+
+def _ask_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    call_id = _need_worker(env, "ask")
+    if args.recommended is not None and not 1 <= args.recommended <= len(args.option):
+        raise _Usage(f"ask: --recommended {args.recommended} names no option")
+    question = calls.ask(conn, call_id, args.question, args.option, args.recommended)
+    if args.json:
+        print(json.dumps({"question": question, "next": END_TURN_TEXT}))
+    else:
+        print(f"Question {question} asked. {END_TURN_TEXT}")
+    return EXIT_OK
+
+
+def _answer_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    lead = _lead(args, env)
+    if calls.question_lead(conn, args.question) != lead:
+        raise calls.CallError(f"question {args.question} is another lead's")
+    calls.answer(conn, args.question, args.text)
+    _ensure_engine(root)
+    if args.json:
+        print(json.dumps({"question": args.question, "answered": True}))
+    else:
+        print(f"Question {args.question} answered.")
+    return EXIT_OK
+
+
+def _effect_verb(args: argparse.Namespace, conn, env: dict[str, str], cwd: Path, root: Path) -> int:
+    call_id = _need_worker(env, "effect")
+    state = "started" if args.state == "start" else "done"
+    calls.mark_effect(conn, call_id, args.what, state)
+    if args.json:
+        print(json.dumps({"call": call_id, "what": args.what, "state": state}))
+    else:
+        print(f"Effect {args.what} of call {call_id}: {state}.")
+    return EXIT_OK
+
+
+_CALL_VERBS = {
+    "call": _call_verb,
+    "await": _await_verb,
+    "return": _return_verb,
+    "ask": _ask_verb,
+    "answer": _answer_verb,
+    "effect": _effect_verb,
+}
+
+
+def _run_call_verb(args: argparse.Namespace) -> int:
+    cwd = Path.cwd()
+    env = dict(os.environ)
+    root = paths.workspace_root(cwd)
+    paths.ensure_checkout_cache(cwd)
+    conn = db.connect(root)
+    try:
+        return _CALL_VERBS[args.command](args, conn, env, cwd, root)
+    except calls.CallError as exc:
+        print(f"clankerswarm: refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    except config.ModelRefused as exc:
+        print(f"clankerswarm: refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    except _Usage as exc:
+        print(f"clankerswarm: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    finally:
+        conn.close()
 
 
 def _is_agent(env: dict[str, str]) -> bool:
@@ -421,10 +677,21 @@ def _stats(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+_CALL_HOOKS = {
+    "call-stop": callhooks.stop,
+    "call-start": callhooks.session_start,
+    "call-compact": callhooks.pre_compact,
+}
+
+
 def _hook(args: argparse.Namespace) -> int:
-    """Read the hook JSON from stdin; without `CLANKERSWARM_AGENT=1` print nothing."""
+    """Read the hook JSON from stdin. A call worker (`CLANKERSWARM_CALL`) gets the call hooks
+    and the ask denial; the roster's hooks print nothing without `CLANKERSWARM_AGENT=1`."""
     env = dict(os.environ)
-    if not _is_agent(env):
+    worker = bool(env.get("CLANKERSWARM_CALL"))
+    if not worker and not _is_agent(env):
+        return EXIT_OK
+    if not worker and args.hook_command in _CALL_HOOKS:
         return EXIT_OK
     try:
         payload = json.load(sys.stdin)
@@ -432,16 +699,90 @@ def _hook(args: argparse.Namespace) -> int:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    if worker and args.hook_command == "ask":
+        print(callhooks.deny_ask(env))
+        return EXIT_OK
     cwd = Path(payload.get("cwd") or Path.cwd())
     paths.ensure_checkout_cache(cwd)
     root = paths.workspace_root(cwd)
-    if args.hook_command == "stop":
+    if args.hook_command in _CALL_HOOKS:
+        out = _CALL_HOOKS[args.hook_command](payload, env, root)
+    elif not _is_agent(env):
+        return EXIT_OK
+    elif args.hook_command == "stop":
         out = hooks.stop_hook(payload, env, root, claim=_claim(root))
     else:
         out = hooks.ask_hook(payload, env, root=root)
     if out:
         print(out)
     return EXIT_OK
+
+
+def _engine(args: argparse.Namespace) -> int:
+    """`engine run` (holds the lock; exit 4 when another engine runs), `status`, `stop`."""
+    env = dict(os.environ)
+    root = paths.workspace_root(Path.cwd())
+    paths.ensure_checkout_cache(Path.cwd())
+    if args.engine_command == "status":
+        state = engine.status(root)
+        if args.json:
+            print(json.dumps(state))
+        elif state["running"]:
+            print(f"Engine running (pid {state['pid']}): {state['open_calls']} open calls.")
+        else:
+            print(f"No engine running: {state['open_calls']} open calls.")
+        return EXIT_OK
+    if args.engine_command == "stop":
+        pid = engine.running_pid(root)
+        if pid is not None:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pid = None
+        if args.json:
+            print(json.dumps({"stopped": pid}))
+        else:
+            print(f"Engine {pid} stopped." if pid else "No engine running.")
+        return EXIT_OK
+    if _worker_call(env) is not None:
+        print("clankerswarm: refused: a call worker never runs the engine", file=sys.stderr)
+        return EXIT_REFUSED
+    if env.get("CLANKERSWARM_AGENT") == "1":
+        print("clankerswarm: refused: an agent never runs the engine", file=sys.stderr)
+        return EXIT_REFUSED
+    host = hosts.choose_host(env, args.host, root=root)
+    if isinstance(host, str):
+        print(f"clankerswarm: refused: {host}", file=sys.stderr)
+        return EXIT_REFUSED
+    runner_engine = engine.Engine(root, host, get_provider("claude"))
+    signal.signal(signal.SIGTERM, lambda signum, frame: runner_engine.stop())
+    try:
+        runner_engine.run()
+    except engine.EngineLocked as exc:
+        print(f"clankerswarm: refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    finally:
+        shutdown = getattr(host, "shutdown", None)
+        if shutdown is not None:
+            shutdown()  # the process host's workers end with it; the next engine resumes them
+    if args.json:
+        print(json.dumps({"stopped": os.getpid()}))
+    return EXIT_OK
+
+
+def _design(args: argparse.Namespace) -> int:
+    """`design <brief>`: refused (exit 4) for a worker, and on every refusal of `design.start`."""
+    env = dict(os.environ)
+    if _worker_call(env) is not None:
+        print("clankerswarm: refused: a call worker never starts a design", file=sys.stderr)
+        return EXIT_REFUSED
+    root = paths.workspace_root(Path.cwd())
+    paths.ensure_checkout_cache(Path.cwd())
+    try:
+        return design.start(root, " ".join(args.brief), env=env)
+    except design.DesignError as exc:
+        print(f"clankerswarm: refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
 
 
 def _bench(args: argparse.Namespace) -> int:
@@ -473,8 +814,14 @@ def main(argv: list[str] | None = None) -> int:
             return _stats(args)
         if args.command == "bench":
             return _bench(args)
+        if args.command == "engine":
+            return _engine(args)
+        if args.command == "design":
+            return _design(args)
         if args.command in _HANDLERS:
             return _run_member_command(args)
+        if args.command in _CALL_VERBS:
+            return _run_call_verb(args)
     except messaging.Refused as exc:
         print(f"clankerswarm: {exc}", file=sys.stderr)
         return EXIT_REFUSED

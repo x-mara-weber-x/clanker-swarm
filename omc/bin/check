@@ -3,4 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
-uv run ruff check src tests && uv run pytest -m "not e2e" -q
+uv run ruff check src tests
+# the TLA+ model's checks and traces, skipped when the model, its configurations and the converter are unchanged
+uv run python -m clankerswarm.tla check
+uv run pytest -m "not e2e" -q

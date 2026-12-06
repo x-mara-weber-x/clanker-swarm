@@ -11,7 +11,7 @@ from pathlib import Path
 from clankerswarm.paths import state_dir
 
 DB_FILE = "swarm.sqlite"
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 BUILTIN_TOPICS = {
     "topics": "new-topic announcements",
     "global": "every member",
@@ -118,11 +118,96 @@ CREATE TABLE IF NOT EXISTS usage(
     ttft_ms REAL,
     tool_name TEXT,
     success INTEGER,
-    session_id TEXT
+    session_id TEXT,
+    call INTEGER
 );
 CREATE INDEX IF NOT EXISTS usage_task ON usage(task);
 CREATE INDEX IF NOT EXISTS usage_member ON usage(member);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS calls(
+    id INTEGER PRIMARY KEY,
+    root INTEGER NOT NULL,
+    parent INTEGER REFERENCES calls(id),
+    depth INTEGER NOT NULL,
+    skill TEXT NOT NULL,
+    inputs TEXT NOT NULL,
+    context TEXT NOT NULL,
+    worktree TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    effort TEXT,
+    lead TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued', 'starting', 'running', 'waiting', 'closed')),
+    outcome TEXT,
+    session_id TEXT,
+    restarts INTEGER NOT NULL DEFAULT 0,
+    key TEXT NOT NULL,
+    budget_usd REAL,
+    handoff TEXT,
+    host_tab TEXT,
+    host_pane TEXT,
+    nudged INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS calls_root ON calls(root);
+CREATE INDEX IF NOT EXISTS calls_parent ON calls(parent);
+CREATE INDEX IF NOT EXISTS calls_status ON calls(status);
+CREATE UNIQUE INDEX IF NOT EXISTS calls_open_key
+    ON calls(IFNULL(parent, 0), lead, key) WHERE status != 'closed';
+CREATE TABLE IF NOT EXISTS waits(
+    id INTEGER PRIMARY KEY,
+    waiter INTEGER REFERENCES calls(id),
+    lead TEXT,
+    on_calls TEXT NOT NULL,
+    on_questions TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('all', 'any')),
+    satisfied INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS waits_open ON waits(delivered, waiter);
+CREATE TABLE IF NOT EXISTS questions(
+    id INTEGER PRIMARY KEY,
+    asker INTEGER NOT NULL REFERENCES calls(id),
+    root INTEGER NOT NULL,
+    lead TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'ask'
+        CHECK (kind IN ('ask', 'effect', 'failed', 'budget', 'watchdog')),
+    text TEXT NOT NULL,
+    options TEXT NOT NULL,
+    recommended INTEGER,
+    answer TEXT,
+    answered INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    shown INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS questions_lead ON questions(lead, answered);
+CREATE TABLE IF NOT EXISTS effects(
+    call INTEGER NOT NULL REFERENCES calls(id),
+    what TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('started', 'done')),
+    at TEXT NOT NULL,
+    PRIMARY KEY(call, what)
+);
+CREATE TABLE IF NOT EXISTS restarts(
+    call INTEGER NOT NULL REFERENCES calls(id),
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS restarts_call ON restarts(call, at);
+CREATE TABLE IF NOT EXISTS alerts(
+    call INTEGER NOT NULL REFERENCES calls(id),
+    rule TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    question INTEGER REFERENCES questions(id),
+    at TEXT NOT NULL,
+    PRIMARY KEY(call, rule, detail)
+);
 """
 
 # Columns added since schema_version 1: (table, column, definition). A database created
@@ -137,7 +222,16 @@ ADDED_COLUMNS = (
     ("tasks", "started_at", "TEXT"),
     ("tasks", "done_at", "TEXT"),
     ("items", "created_at", "TEXT"),
+    ("usage", "call", "INTEGER"),
+    # The worker's pane (the engine's liveness check), and whether the Stop hook told its
+    # open call to return first in this turn.
+    ("calls", "host_pane", "TEXT"),
+    ("calls", "nudged", "INTEGER NOT NULL DEFAULT 0"),
+    # The worker's effort (`agent.toml`'s `effort`; NULL: Claude Code's default).
+    ("calls", "effort", "TEXT"),
 )
+# Indexes on added columns: created after the columns, so an old database gains them too.
+ADDED_INDEXES = ("CREATE INDEX IF NOT EXISTS usage_call ON usage(call)",)
 
 
 def now_iso() -> str:
@@ -182,6 +276,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in present:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    for statement in ADDED_INDEXES:
+        conn.execute(statement)
     conn.execute(
         "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
         (SCHEMA_VERSION,),

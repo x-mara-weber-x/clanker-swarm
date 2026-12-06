@@ -21,6 +21,7 @@ from clankerswarm import db
 KINDS = ("api_request", "tool_result")
 MEMBER_ATTRIBUTE = "clankerswarm.member"
 ROLE_ATTRIBUTE = "clankerswarm.role"
+CALL_ATTRIBUTE = "clankerswarm.call"
 EVENT_PREFIX = "claude_code."
 
 
@@ -43,6 +44,7 @@ class UsageEvent:
     tool_name: str | None = None
     success: int | None = None
     session_id: str | None = None
+    call: int | None = None
 
 
 def _attributes(raw: object) -> dict[str, dict]:
@@ -160,6 +162,7 @@ def _event(record: dict, resource: dict[str, dict]) -> UsageEvent | None:
         "role": role,
         "duration_ms": _float(attributes.get("duration_ms")),
         "session_id": _string(attributes.get("session.id")),
+        "call": _int(resource.get(CALL_ATTRIBUTE) or attributes.get(CALL_ATTRIBUTE)),
     }
     if kind == "api_request":
         return UsageEvent(
@@ -253,8 +256,12 @@ def store(conn: sqlite3.Connection, events: list[UsageEvent]) -> int:
     return len(events)
 
 
-def otel_env(port: int, member: str, role: str) -> dict[str, str]:
-    """The environment that makes a Claude Code agent export its events to the receiver."""
+def otel_env(port: int, member: str, role: str, call: int | None = None) -> dict[str, str]:
+    """The environment that makes a Claude Code agent export its events to the receiver; a call
+    worker's events also carry its call (`usage.call`)."""
+    resource = f"{MEMBER_ATTRIBUTE}={member},{ROLE_ATTRIBUTE}={role}"
+    if call is not None:
+        resource += f",{CALL_ATTRIBUTE}={call}"
     return {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "OTEL_LOGS_EXPORTER": "otlp",
@@ -262,7 +269,7 @@ def otel_env(port: int, member: str, role: str) -> dict[str, str]:
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
         "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{port}",
         "OTEL_LOGS_EXPORT_INTERVAL": "1000",
-        "OTEL_RESOURCE_ATTRIBUTES": f"{MEMBER_ATTRIBUTE}={member},{ROLE_ATTRIBUTE}={role}",
+        "OTEL_RESOURCE_ATTRIBUTES": resource,
     }
 
 
@@ -329,7 +336,8 @@ class _Server(ThreadingHTTPServer):
 
 
 class Receiver:
-    """The receiver of one `run`: `start()` binds `127.0.0.1:0` and serves on a daemon thread."""
+    """The receiver of one `run` or of the engine: `start()` binds `127.0.0.1:0` and serves
+    on a daemon thread."""
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)

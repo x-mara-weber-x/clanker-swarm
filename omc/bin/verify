@@ -4,3 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
 uv run ruff check src tests && uv run pytest -q
+# the container and live e2e tiers (tests/e2e/run.py, Docker and the owner's Claude login): red when
+# a scenario tests/e2e/baseline.json holds `passed` went back; an `open` one that passed is written
+# `passed` there (the ratchet, record §10.6)
+uv run python tests/e2e/run.py --ratchet

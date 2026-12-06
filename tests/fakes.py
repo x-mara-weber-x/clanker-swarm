@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import itertools
+import json
+import os
+import shlex
 import sys
+from pathlib import Path
 
 from clankerswarm.herdr import HerdrError
 
@@ -147,6 +151,9 @@ class FakeProvider:
     def hook_settings(self, command: str) -> dict:
         return self._claude.hook_settings(command)
 
+    def call_hook_settings(self, command: str) -> dict:
+        return self._claude.call_hook_settings(command)
+
     def session_exists(self, cwd, session_id: str) -> bool:
         self.checked.append((str(cwd), session_id))
         return self.all_exist or session_id in self.sessions
@@ -207,9 +214,39 @@ def write_fake_claude(directory) -> str:
     """A fake `claude` for the process host: appends its argv as one JSON line to
     `$FAKE_CLAUDE_ARGV` (when set), prints one stream-json line, sleeps `$FAKE_CLAUDE_SLEEP`
     seconds; ignores SIGTERM when `$FAKE_CLAUDE_IGNORE_TERM` is set. Returns its path."""
-    from pathlib import Path
-
     path = Path(directory) / "claude"
     path.write_text(FAKE_CLAUDE.format(python=sys.executable))
     path.chmod(0o755)
     return str(path)
+
+
+AGENT_DIR = Path(__file__).resolve().parent / "agent"
+SCRIPTED_CLAUDE = str(AGENT_DIR / "claude")
+
+
+def clankerswarm_command() -> str:
+    """This interpreter's `clankerswarm`, shell-quoted (the hooks' and the verbs' command)."""
+    return shlex.join([sys.executable, "-m", "clankerswarm.cli"])
+
+
+def scripted_env(monkeypatch, tmp_path, script: dict) -> Path:
+    """The scripted agent's environment for this test (inherited by the process host's
+    workers): its script, its log (returned), its transcripts under `tmp_path`, and the
+    `clankerswarm` of this interpreter. The caller's own call variables are cleared."""
+    for key in list(os.environ):
+        if key.startswith(("CLANKERSWARM_", "CLAUDE", "AI_AGENT", "OTEL_")):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CLANKERSWARM_ENGINE", "off")
+    log = tmp_path / "agent.jsonl"
+    monkeypatch.setenv("SCRIPTED_AGENT_SCRIPT", json.dumps(script))
+    monkeypatch.setenv("SCRIPTED_AGENT_LOG", str(log))
+    monkeypatch.setenv("SCRIPTED_AGENT_CLANKERSWARM", clankerswarm_command())
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    return log
+
+
+def agent_log(log) -> list[dict]:
+    """The scripted agent's log lines."""
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]

@@ -25,6 +25,27 @@ def add_worktree(repo: Path, path: Path, branch: str, start: str) -> None:
     _git(repo, "worktree", "add", "-q", "-b", branch, str(path), start)
 
 
+def add_existing_worktree(repo: Path, path: Path, branch: str) -> None:
+    """`git worktree add <path> <branch>`: a worktree of a branch that exists."""
+    _git(repo, "worktree", "add", "-q", str(path), branch)
+
+
+def branch_exists(repo: Path, branch: str) -> bool:
+    """Whether the local branch `branch` exists."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def fetch(repo: Path, remote: str, ref: str) -> None:
+    """`git fetch <remote> <ref>`."""
+    _git(repo, "fetch", "-q", remote, ref)
+
+
 def is_clean(path: Path) -> bool:
     """No uncommitted changes and no untracked files (ignored ones do not count)."""
     return _git(path, "status", "--porcelain").stdout.strip() == ""

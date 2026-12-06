@@ -76,10 +76,15 @@ def self_command() -> str:
     return shlex.join([sys.executable, "-m", "clankerswarm.cli"])
 
 
-def write_settings(root: Path, command: str) -> Path:
-    """`<state>/claude-settings.json`: the hooks every agent gets with `--settings`."""
-    path = state_dir(root) / SETTINGS_FILE
-    content = json.dumps(get_provider("claude").hook_settings(command), indent=2) + "\n"
+def write_settings(
+    root: Path, command: str, *, settings: dict | None = None, name: str = SETTINGS_FILE
+) -> Path:
+    """`<state>/<name>` (`claude-settings.json`): `settings`, by default the hooks every roster
+    agent gets with `--settings`; written only when its content changed."""
+    path = state_dir(root) / name
+    if settings is None:
+        settings = get_provider("claude").hook_settings(command)
+    content = json.dumps(settings, indent=2) + "\n"
     if not path.exists() or path.read_text() != content:
         path.write_text(content)
     return path

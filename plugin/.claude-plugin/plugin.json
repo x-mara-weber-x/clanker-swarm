@@ -1,0 +1,5 @@
+{
+  "name": "clankerswarm",
+  "version": "0.1.0",
+  "description": "Calls with return values between Claude sessions (call, await, return, ask, answer, effect), and clankerswarm's own pipeline skills: the brainstorm, its fanned-out primer, the worker's invoke."
+}

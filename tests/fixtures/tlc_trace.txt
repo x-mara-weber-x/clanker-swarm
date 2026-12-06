@@ -1,0 +1,334 @@
+---------------- MODULE t_0_54 -----------------
+STATE_1 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [op |-> "Init", args |-> [none |-> TRUE]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = << >>
+/\ received = << >>
+/\ crashes = [engine |-> 0, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = << >>
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_2 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [ op |-> "Call",
+  args |-> [caller |-> lead, key |-> k1, call |-> w1, reattached |-> FALSE] ]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = << >>
+/\ received = << >>
+/\ crashes = [engine |-> 0, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "queued",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_3 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [op |-> "Await", args |-> [waiter |-> lead, on |-> {w1}, mode |-> "any"]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = << >>
+/\ crashes = [engine |-> 0, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "queued",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_4 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> FALSE)
+/\ questions = << >>
+/\ last = [op |-> "Crash", args |-> [process |-> engine]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = << >>
+/\ crashes = [engine |-> 1, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "queued",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_5 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [op |-> "Restart", args |-> [process |-> engine]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = << >>
+/\ crashes = [engine |-> 1, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "queued",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_6 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [op |-> "Start", args |-> [call |-> w1]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = << >>
+/\ crashes = [engine |-> 1, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "starting",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_7 == 
+/\ alive = (w1 :> TRUE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = << >>
+/\ last = [op |-> "Resume", args |-> [call |-> w1]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = << >>
+/\ crashes = [engine |-> 1, workers |-> 0]
+/\ spent = (w1 :> 0 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "running",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_8 == 
+/\ alive = (w1 :> TRUE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = ( <<w1, "ask">> :>
+      [asker |-> w1, root |-> w1, answered |-> FALSE, delivered |-> FALSE] )
+/\ last = [op |-> "Ask", args |-> [call |-> w1, question |-> <<w1, "ask">>]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( w1 :>
+      [ waiter |-> w1,
+        on |-> {<<w1, "ask">>},
+        mode |-> "all",
+        satisfied |-> FALSE,
+        delivered |-> FALSE ] @@
+  lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = (<<w1, "ask">> :> 0)
+/\ crashes = [engine |-> 1, workers |-> 0]
+/\ spent = (w1 :> 1 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "waiting",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_9 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = ( <<w1, "ask">> :>
+      [asker |-> w1, root |-> w1, answered |-> FALSE, delivered |-> FALSE] )
+/\ last = [op |-> "Crash", args |-> [process |-> w1]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( w1 :>
+      [ waiter |-> w1,
+        on |-> {<<w1, "ask">>},
+        mode |-> "all",
+        satisfied |-> FALSE,
+        delivered |-> FALSE ] @@
+  lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = (<<w1, "ask">> :> 0)
+/\ crashes = [engine |-> 1, workers |-> 1]
+/\ spent = (w1 :> 1 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "waiting",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_10 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = ( <<w1, "ask">> :>
+      [asker |-> w1, root |-> w1, answered |-> TRUE, delivered |-> FALSE] )
+/\ last = [op |-> "Answer", args |-> [question |-> <<w1, "ask">>]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( w1 :>
+      [ waiter |-> w1,
+        on |-> {<<w1, "ask">>},
+        mode |-> "all",
+        satisfied |-> TRUE,
+        delivered |-> FALSE ] @@
+  lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = (<<w1, "ask">> :> 0)
+/\ crashes = [engine |-> 1, workers |-> 1]
+/\ spent = (w1 :> 1 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "waiting",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 0 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_11 == 
+/\ alive = (w1 :> TRUE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = ( <<w1, "ask">> :>
+      [asker |-> w1, root |-> w1, answered |-> TRUE, delivered |-> TRUE] )
+/\ last = [op |-> "Resume", args |-> [call |-> w1]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( w1 :>
+      [ waiter |-> w1,
+        on |-> {<<w1, "ask">>},
+        mode |-> "all",
+        satisfied |-> TRUE,
+        delivered |-> TRUE ] @@
+  lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> FALSE ] )
+/\ received = (<<w1, "ask">> :> 1)
+/\ crashes = [engine |-> 1, workers |-> 1]
+/\ spent = (w1 :> 1 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "running",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "none",
+        restarts |-> 1 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+STATE_12 == 
+/\ alive = (w1 :> FALSE @@ w2 :> FALSE @@ w3 :> FALSE @@ lead :> TRUE @@ engine :> TRUE)
+/\ questions = ( <<w1, "ask">> :>
+      [asker |-> w1, root |-> w1, answered |-> TRUE, delivered |-> TRUE] )
+/\ last = [op |-> "Return", args |-> [call |-> w1]]
+/\ awaited = (w1 :> {} @@ w2 :> {} @@ w3 :> {} @@ lead :> {})
+/\ waits = ( w1 :>
+      [ waiter |-> w1,
+        on |-> {<<w1, "ask">>},
+        mode |-> "all",
+        satisfied |-> TRUE,
+        delivered |-> TRUE ] @@
+  lead :>
+      [ waiter |-> lead,
+        on |-> {w1},
+        mode |-> "any",
+        delivered |-> FALSE,
+        satisfied |-> TRUE ] )
+/\ received = (<<w1, "ask">> :> 1)
+/\ crashes = [engine |-> 1, workers |-> 1]
+/\ spent = (w1 :> 2 @@ w2 :> 0 @@ w3 :> 0)
+/\ calls = ( w1 :>
+      [ status |-> "closed",
+        parent |-> lead,
+        root |-> w1,
+        key |-> k1,
+        outcome |-> "ok",
+        restarts |-> 1 ] )
+/\ effects = ( w1 :> [state |-> "none"] @@
+  w2 :> [state |-> "none"] @@
+  w3 :> [state |-> "none"] )
+
+
+=================================================
