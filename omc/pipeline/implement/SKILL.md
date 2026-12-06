@@ -57,7 +57,7 @@ after their screenshot review in `/audit` (`push`, through `/review-decisions`).
 is `/answer-doubt`'s limit: the sixth disagreed entry not yet ruled stops the run, and they are asked about all six,
 one at a time. Every stop is put to them in the conversation, one at a time. Every message opens with the skill and
 step and its place, `/implement › tasks (step 3 of 5)`, and progress as done of total (`task 4 of 12`,
-`fix round 1 of 2`). Every option shows what it concretely produces, never a bare label, with the recommended one
+`fix round 1 of 10`). Every option shows what it concretely produces, never a bare label, with the recommended one
 named; a long message that asks questions ends with every question repeated as a numbered list, one line each with the
 recommended default. Their vocabulary: "the log", "an entry", "recorded", "applied", "the protected documents", "the
 merge-base", "a question file", "the record", "the plan", "in implementation"; no coined compressions.
@@ -202,7 +202,10 @@ One task at a time, in the plan's order, each through to its tick before the nex
      - `approved`, taken as reported (its Minor findings named in the message): on to item 6.
      - `changes` (`findings`): ▣ task again with both, `task: <n>` and `finding:` followed by the findings exactly as
        the outcome gave them, one per line, with `answer: none` and `commits: new`; then ▣ task-review again over all
-       the task's commits (item 3's `git log`). At most two such fix rounds; still `changes` after the second: to the
+       the task's commits (item 3's `git log`). Fix rounds go on as long as each makes progress, up to `fix_rounds` of
+       `omc/config.yaml` (absent: 10): a round makes progress when its review returns none of the previous review's
+       findings again (in substance) or fewer findings than it. A round without progress, or still `changes` after the
+       last allowed round: to the
        owner, the findings left quoted, the options being one more fix round, going on to the check with the findings
        standing, or stopping the build here. Left standing, they are written, one per line, to the ignored file
        `.cache/omc/standing/<n>` (not to the plan: a dirty plan would make check's run start dirty, and a commit of it

@@ -5,6 +5,7 @@ import pytest
 
 from clankerswarm import cli, db, stats
 
+KEYS = {"since", "totals", "by_task", "by_item", "by_role", "by_member", "by_call", "by_tree"}
 TOTAL_KEYS = {
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
     "cost_usd", "request_ms", "tool_ms", "wall_seconds",
@@ -18,17 +19,18 @@ def conn(repo: Path):
     connection.close()
 
 
-def _usage(conn, *, ts, kind, member, role, task, item, tokens=0, cost=0.0, ms=0.0):
+def _usage(conn, *, ts, kind, member, role, task, item, tokens=0, cost=0.0, ms=0.0,
+           call=None):
     conn.execute(
         "INSERT INTO usage(ts, kind, member, role, task, item, input_tokens, output_tokens, "
-        "cache_read_tokens, cache_creation_tokens, cost_usd, duration_ms) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "cache_read_tokens, cache_creation_tokens, cost_usd, duration_ms, call) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (ts, kind, member, role, task, item,
          tokens if kind == "api_request" else None,
          tokens * 10 if kind == "api_request" else None,
          tokens * 100 if kind == "api_request" else None,
          tokens * 1000 if kind == "api_request" else None,
-         cost if kind == "api_request" else None, ms),
+         cost if kind == "api_request" else None, ms, call),
     )
 
 
@@ -66,7 +68,7 @@ def _by(rows: list[dict], key: str) -> dict:
 def test_stats_collect_by_role_and_task(conn):
     seed(conn)
     data = stats.collect(conn)
-    assert set(data) == {"since", "totals", "by_task", "by_item", "by_role", "by_member"}
+    assert set(data) == KEYS
     assert data["since"] == "2026-12-03T09:59:00.000Z"
     assert TOTAL_KEYS <= set(data["totals"])
     assert data["totals"]["input_tokens"] == 6
@@ -112,6 +114,94 @@ def test_stats_collect_by_role_and_task(conn):
     assert "coder-1" in text
 
 
+def _call(conn, *, id, root, parent, depth, skill, status="closed", started=None,
+          closed=None):
+    conn.execute(
+        "INSERT INTO calls(id, root, parent, depth, skill, inputs, context, worktree, tier, "
+        "lead, status, key, created_at, started_at, closed_at) "
+        "VALUES (?, ?, ?, ?, ?, '{}', '', '/w', 'medium', 'owner', ?, ?, "
+        "'2026-12-03T11:00:00Z', ?, ?)",
+        (id, root, parent, depth, skill, status, f"k{id}", started, closed),
+    )
+
+
+def seed_calls(conn) -> None:
+    with db.write_tx(conn):
+        _call(conn, id=1, root=1, parent=None, depth=0, skill="brainstorm", status="running",
+              started="2026-12-03T11:00:00Z")
+        _call(conn, id=2, root=1, parent=1, depth=1, skill="primer",
+              started="2026-12-03T11:01:00Z", closed="2026-12-03T11:05:00Z")
+        _call(conn, id=3, root=3, parent=None, depth=0, skill="invoke",
+              started="2026-12-03T12:00:00Z", closed="2026-12-03T12:02:00Z")
+        _usage(conn, ts="2026-12-03T11:00:30.000Z", kind="api_request", member="call-1",
+               role="brainstorm", task=None, item=None, tokens=4, cost=2.0, ms=500, call=1)
+        _usage(conn, ts="2026-12-03T11:02:00.000Z", kind="api_request", member="call-2",
+               role="primer", task=None, item=None, tokens=5, cost=3.0, ms=700, call=2)
+        _usage(conn, ts="2026-12-03T11:03:00.000Z", kind="tool_result", member="call-2",
+               role="primer", task=None, item=None, ms=100, call=2)
+        _usage(conn, ts="2026-12-03T12:01:00.000Z", kind="api_request", member="call-3",
+               role="invoke", task=None, item=None, tokens=6, cost=4.0, ms=900, call=3)
+
+
+def test_stats_calls_kept_out_of_roster_and_shown_per_call_and_tree(conn):
+    seed(conn)
+    seed_calls(conn)
+    data = stats.collect(conn)
+    assert set(data) == KEYS
+    assert data["totals"]["input_tokens"] == 6
+    assert data["totals"]["cost_usd"] == pytest.approx(1.75)
+    assert _by(data["by_task"], "task")[None]["cost_usd"] == pytest.approx(1.0)
+    members = set(_by(data["by_member"], "member"))
+    assert not any(str(m).startswith("call-") for m in members)
+    roles = set(_by(data["by_role"], "role"))
+    assert not roles & {"brainstorm", "primer", "invoke"}
+
+    by_call = _by(data["by_call"], "call")
+    assert set(by_call) == {1, 2, 3}
+    assert by_call[2]["root"] == 1
+    assert by_call[2]["parent"] == 1
+    assert by_call[2]["depth"] == 1
+    assert by_call[2]["skill"] == "primer"
+    assert by_call[2]["status"] == "closed"
+    assert by_call[2]["input_tokens"] == 5
+    assert by_call[2]["cost_usd"] == pytest.approx(3.0)
+    assert by_call[2]["tool_ms"] == 100
+    assert by_call[2]["wall_seconds"] == 240
+    assert by_call[1]["parent"] is None
+
+    by_tree = _by(data["by_tree"], "root")
+    assert set(by_tree) == {1, 3}
+    assert by_tree[1]["skill"] == "brainstorm"
+    assert by_tree[1]["status"] == "running"
+    assert by_tree[1]["calls"] == 2
+    assert by_tree[1]["input_tokens"] == 9
+    assert by_tree[1]["cost_usd"] == pytest.approx(5.0)
+    assert by_tree[1]["request_ms"] == 1200
+    assert by_tree[3]["cost_usd"] == pytest.approx(4.0)
+    assert by_tree[3]["wall_seconds"] == 120
+    for group in ("by_call", "by_tree"):
+        for row in data[group]:
+            assert TOTAL_KEYS <= set(row)
+
+    only = stats.collect(conn, task=1)
+    assert only["by_call"] == []
+    assert only["by_tree"] == []
+
+    text = stats.render(data)
+    assert "brainstorm" in text
+    assert "primer" in text
+
+
+def test_stats_only_calls(conn):
+    seed_calls(conn)
+    data = stats.collect(conn)
+    assert data["since"] == "2026-12-03T11:00:30.000Z"
+    assert data["totals"]["input_tokens"] == 0
+    assert data["by_member"] == []
+    assert len(data["by_tree"]) == 2
+    assert "telemetry since" in stats.render(data)
+
+
 def test_stats_empty(conn):
     data = stats.collect(conn)
     assert data["since"] is None
@@ -124,10 +214,16 @@ def test_stats_json_cli(repo: Path, conn, monkeypatch, capsys):
     monkeypatch.chdir(repo)
     assert cli.main(["stats", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert set(data) == {"since", "totals", "by_task", "by_item", "by_role", "by_member"}
+    assert set(data) == KEYS
     assert TOTAL_KEYS <= set(data["totals"])
     assert cli.main(["stats", "--task", "1", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["totals"]["input_tokens"] == 3
     assert cli.main(["stats"]) == 0
     assert "telemetry since" in capsys.readouterr().out
+    seed_calls(conn)
+    assert cli.main(["stats", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert {row["root"] for row in data["by_tree"]} == {1, 3}
+    assert {row["call"] for row in data["by_call"]} == {1, 2, 3}
+

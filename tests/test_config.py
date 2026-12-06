@@ -35,6 +35,29 @@ def test_load_config_defaults_when_absent(tmp_path):
     assert cfg.roles == {}
 
 
+def test_branching_defaults(tmp_path):
+    assert config.branching(tmp_path) == config.Branching(base="main", prefix="feature/")
+
+
+def test_branching_base_from_clankerswarm_yaml_without_omc_config(tmp_path):
+    write(tmp_path, "base: trunk\n")
+    assert config.branching(tmp_path) == config.Branching(base="trunk", prefix="feature/")
+
+
+def test_branching_from_omc_config_first(tmp_path):
+    write(tmp_path, "base: trunk\n")
+    (tmp_path / "omc").mkdir()
+    (tmp_path / "omc" / "config.yaml").write_text("base: develop\nbranch_prefix: work/\n")
+    assert config.branching(tmp_path) == config.Branching(base="develop", prefix="work/")
+
+
+def test_branching_omc_config_without_the_keys_falls_back(tmp_path):
+    write(tmp_path, "base: trunk\n")
+    (tmp_path / "omc").mkdir()
+    (tmp_path / "omc" / "config.yaml").write_text("models: {low: sonnet}\n")
+    assert config.branching(tmp_path) == config.Branching(base="trunk", prefix="feature/")
+
+
 def test_config_rejects_orchestrator_role(tmp_path):
     write(tmp_path, "roles:\n  orchestrator: { count: 1 }\n")
     with pytest.raises(config.ConfigError, match="orchestrator"):

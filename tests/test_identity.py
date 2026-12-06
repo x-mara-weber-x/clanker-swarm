@@ -102,6 +102,8 @@ def test_claude_one_shot_argv(monkeypatch):
     def fake_run(argv, **kwargs):
         seen["argv"] = argv
         seen["timeout"] = kwargs.get("timeout")
+        seen["env"] = kwargs.get("env")
+        seen["stdin"] = kwargs.get("stdin")
         return subprocess.CompletedProcess(argv, 0, stdout="A Title\n", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -111,6 +113,8 @@ def test_claude_one_shot_argv(monkeypatch):
         "claude", "-p", "--model", "sonnet", "--no-session-persistence", "summarize this"
     ]
     assert seen["timeout"] == 30
+    assert seen["env"]["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1"  # the caller's title stays
+    assert seen["stdin"] is subprocess.DEVNULL
 
 
 def test_guest_identity_stable(repo):

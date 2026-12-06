@@ -1,6 +1,10 @@
 # Generated
 uv.lock
+spec/tlc-report.json
 
 # Recorded data
 tests/fixtures/
 bench/results/
+tests/traces/
+tests/chaos/traces/
+tests/e2e/baseline.json

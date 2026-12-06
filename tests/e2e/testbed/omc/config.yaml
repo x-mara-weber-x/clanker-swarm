@@ -1,0 +1,13 @@
+base: main
+branch_prefix: feature/
+models:
+  max: opus
+  medium: sonnet
+  low: sonnet
+paths:
+  protected: [docs/themes/*.md, docs/stories/*.md]
+  themes: [docs/themes/*.md]
+  decision_log: docs/decision-log.md
+  briefs: tasks/
+  specs: docs/specs/
+  questions: docs/reviews/

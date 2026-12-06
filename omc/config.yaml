@@ -3,6 +3,7 @@ base: main
 branch_prefix: feature/
 orchestrator-model: opus          # the session `just design` launches, and every agent not named below
 ask_for_provider_handoff: false   # true: stop before /implement and before /audit
+fix_rounds: 10                    # /implement: task-review fix rounds, going on while each makes progress
 models:                           # the tiers; the cheap/fast tier is refused
   max: fable                      # ▣ harden's first pass only (`just omc pass harden`)
   medium: opus                    # and every later pass of ▣ harden (`harden-repeat`)
@@ -25,7 +26,7 @@ silence:                        # seconds without a byte of output before the ga
 paths:
   protected: []                 # globs of the documents that change only through an applied decision
   screenshots: []               # globs of committed screenshots
-  baselines: []                 # globs of files a gate regenerates and commits
+  baselines: [tests/e2e/baseline.json]  # globs of files a gate regenerates and commits
   briefs: tasks/
   specs: docs/superpowers/specs/
   plans: docs/superpowers/plans/

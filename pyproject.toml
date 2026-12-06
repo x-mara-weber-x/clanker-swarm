@@ -21,7 +21,10 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["e2e: end-to-end test with real herdr and Claude (run by verify only)"]
+markers = [
+    "e2e: end-to-end test with real herdr and Claude (run by verify only)",
+    "e2e_live: an e2e scenario with real Claude sessions (tests/e2e/run.py, verify or by hand)",
+]
 
 [tool.ruff]
 line-length = 100

@@ -1,0 +1,4 @@
+# The specialist's tier (low, medium, max: the models of omc/config.yaml), its effort, and the phase it is called in.
+tier = "medium"
+effort = "high"
+phase = "primer"

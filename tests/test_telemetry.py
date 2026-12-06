@@ -228,3 +228,18 @@ def test_otel_env_values():
         "OTEL_LOGS_EXPORT_INTERVAL": "1000",
         "OTEL_RESOURCE_ATTRIBUTES": "clankerswarm.member=coder-1,clankerswarm.role=coder",
     }
+
+
+def test_call_attribute_is_stored_on_usage(conn):
+    body = load_fixture()
+    resource = body["resourceLogs"][0].setdefault("resource", {"attributes": []})
+    resource.setdefault("attributes", []).append(
+        {"key": "clankerswarm.call", "value": {"stringValue": "42"}}
+    )
+    events = telemetry.parse_logs(body)
+    assert {event.call for event in events} == {42}
+    telemetry.store(conn, events)
+    assert {row[0] for row in conn.execute("SELECT call FROM usage")} == {42}
+    assert telemetry.otel_env(4318, "call-42", "primer", 42)["OTEL_RESOURCE_ATTRIBUTES"] == (
+        "clankerswarm.member=call-42,clankerswarm.role=primer,clankerswarm.call=42"
+    )

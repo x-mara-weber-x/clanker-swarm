@@ -14,7 +14,7 @@ def test_connect_creates_schema_and_builtins(repo):
     kinds = {r["kind"] for r in conn.execute("SELECT kind FROM topics")}
     assert kinds == {"builtin"}
     version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    assert version["value"] == "2"
+    assert version["value"] == "3"
     tables = {
         r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }
@@ -79,7 +79,7 @@ INSERT INTO items(id, task, role, text) VALUES (1, 1, 'coder', 'an old item');
 USAGE_COLUMNS = {
     "id", "ts", "kind", "member", "role", "task", "item", "model", "input_tokens",
     "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd", "duration_ms",
-    "ttft_ms", "tool_name", "success", "session_id",
+    "ttft_ms", "tool_name", "success", "session_id", "call",
 }
 
 
@@ -112,7 +112,7 @@ def test_connect_migrates_old_db(repo):
     item = conn.execute("SELECT * FROM items WHERE id = 1").fetchone()
     assert item["created_at"] is None
     version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    assert version["value"] == "2"
+    assert version["value"] == "3"
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE tasks SET status = 'bogus' WHERE id = 1")
     conn.close()
